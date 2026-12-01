@@ -34,52 +34,56 @@ _BYTE_RANGE_RE = re.compile(r'BYTE\s*(\d+)\s*\.\.\s*(\d+)', re.IGNORECASE)
 _PROFILE_NUMBER_RE = re.compile(r'PROFILE[^0-9]{0,12}([0-9]+)')
 
 
+def _has_mode(text: str, mode: str) -> bool:
+    """True for ALT/LOW/NIBBLE as a standalone token ("DATAID_ALT" counts)."""
+    return re.search(rf'(?<![A-Z]){mode}(?![A-Z])', text) is not None
+
+
+def _profile_key_from_comment(number: int, desc_u: str) -> str:  # pylint: disable=too-many-return-statements
+    """Map an E2E profile number (and DataID-mode words) to a profile key."""
+    if number == 1:
+        if _has_mode(desc_u, 'NIBBLE'):
+            return 'p01n'
+        if _has_mode(desc_u, 'ALT'):
+            return 'p01a'
+        if _has_mode(desc_u, 'LOW'):
+            return 'p01l'
+        return 'p01'
+    if number == 11:
+        if _has_mode(desc_u, 'NIBBLE'):
+            return 'p11n'
+        if _has_mode(desc_u, 'ALT') or _has_mode(desc_u, 'LOW'):
+            # Profile 11 defines only DATAID_BOTH and DATAID_NIBBLE.
+            return 'skip'
+        return 'p11'
+    if number in (2, 4, 5, 6, 7, 8, 22):
+        return f'p{number:02d}'
+    # Any other E2E profile has a layout we cannot compute yet; falling
+    # through to generic CRC8 would verify every frame wrongly.
+    return 'skip'
+
+
 def classify_crc_algo(comment: str) -> str:  # pylint: disable=too-many-return-statements
     """Classify a checksum signal's algorithm from its DBC comment.
 
-    Returns one of "crc8" | "sum" | "sum_xor" | "xor_seed" | "p01" | "p02" |
-    "p04" | "p05" | "p06" | "p11" | "p11n" | "skip" ('' if not classified).
+    Returns one of "crc8" | "sum" | "sum_xor" | "xor_seed" | "p01" | "p01a" |
+    "p01l" | "p01n" | "p02" | "p04" | "p05" | "p06" | "p07" | "p08" | "p11" |
+    "p11n" | "p22" | "skip" ('' if not classified).
     """
     desc = comment or ''
     desc_u = desc.upper()
 
-    # Profile 11 DATAID_NIBBLE is a supported profile mode even though the
-    # comment contains "nibble". Check it before the generic sub-byte skip.
-    profile_hit = _PROFILE_NUMBER_RE.search(desc_u)
-    if ('PROFILE' in desc_u and 'NIBBLE' in desc_u and profile_hit
-            and int(profile_hit.group(1)) == 11):
-        return 'p11n'
-
-    # Algorithm described in an external file, or a sub-byte (nibble)
-    # checksum — not auto-generatable.
-    if '另附' in desc or 'NIBBLE' in desc_u:
+    # Algorithm described in an external file: not auto-generatable.
+    if '另附' in desc:
         return 'skip'
 
-    # E2E Profile 1A: description mentions Profile 1A + DataID. Match the
-    # profile *number* ("Profile 1" / "1A"), not the bare substring "1A" —
-    # "Profile 5 ... DataID:0x01A5" contains "1A" inside the DataID literal
-    # and was wrongly classified as Profile 1A.
-    # The digit boundary matters: without it "Profile 11" matched the "1"
-    # branch and was verified as Profile 1A.
-    if 'PROFILE' in desc_u and re.search(r'PROFILE[^0-9]{0,12}1[AB]?(?![0-9])',
-                                         desc_u):
-        return 'p01'
-
-    # AUTOSAR E2E Profile 5 ("E2E Profile 5 CRC"): the description names a
-    # profile, not a CRC polynomial. The algorithm/range/DataID layout come
-    # from the profile table (crc/profiles.py), so this must not fall through
-    # to the generic "CRC" → crc8 branch below.
-    if 'PROFILE' in desc_u and re.search(r'PROFILE[^0-9]{0,12}5(?![0-9])', desc_u):
-        return 'p05'
-
-    # Other profile numbers. Profiles 2/4/6/11 have implementations in
-    # crc/profiles.py; any other E2E profile (7, 8, 22, ...) has a layout we
-    # cannot compute yet, so it must be skipped — falling through to the
-    # generic CRC8 branch would verify every frame against the wrong layout.
+    profile_hit = _PROFILE_NUMBER_RE.search(desc_u) if 'PROFILE' in desc_u else None
     if profile_hit:
-        profile_number = int(profile_hit.group(1))
-        if profile_number in (2, 4, 6, 11):
-            return f'p{profile_number:02d}'
+        return _profile_key_from_comment(int(profile_hit.group(1)), desc_u)
+
+    # A sub-byte (nibble) checksum outside a named E2E profile is not
+    # auto-generatable.
+    if 'NIBBLE' in desc_u:
         return 'skip'
 
     # Sum checksums list the participating bytes ("byte0/byte1/...") and AND

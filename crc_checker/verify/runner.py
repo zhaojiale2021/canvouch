@@ -376,7 +376,7 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
     for key, label in (
         ("profiles", "E2E profiles applied"),
         ("dataid_lists", "Profile-2 DataIDLists applied"),
-        ("p02_dropped", "Profile-2 checksums dropped (no DataIDList)"),
+        ("dataid_list_dropped", "Profile 2/22 checksums dropped (no DataIDList)"),
         ("range_overrides", "CRC range overrides applied"),
         ("skip", "CRC skip list removed"),
         ("auto_classify", "CRC auto-classify (DBC comments)"),
@@ -393,9 +393,9 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
             if id(protection) not in present:
                 skip_reason = "skip list"
             elif had_checksum and protection.checksum_signal is None:
-                if (profile_key_from_hint(protection.e2e_profile) == "p02"
+                if (profile_key_from_hint(protection.e2e_profile) in ("p02", "p22")
                         and protection.dataid_list is None):
-                    skip_reason = "checksum dropped (Profile 2: no DataIDList)"
+                    skip_reason = "checksum dropped (Profile 2/22: no DataIDList)"
                 else:
                     skip_reason = "checksum dropped (DBC comment: not computable)"
             else:

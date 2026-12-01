@@ -566,10 +566,10 @@ def test_supported_profile_hint_beats_width_rule():
 
 
 def test_unknown_profile_hint_falls_back_to_width():
-    """An unimplemented "Profile 22" hint must not block the width rule."""
+    """An unimplemented "Profile 9" hint must not block the width rule."""
     protection_map = DBCProtectionMap()
     protection_map.messages[0x601] = [MessageProtection(
-        frame_id=0x601, frame_name="M2", dlc=64, crc_profile="Profile 22",
+        frame_id=0x601, frame_name="M2", dlc=64, crc_profile="Profile 9",
         checksum_signal=SignalInfo(name="CRC_ID", start_bit=0, length=16))]
 
     protection_map.apply_profiles(load_profiles({}), select_by_width=True)
@@ -832,7 +832,7 @@ def test_unknown_range_mode_rejected():
 
 def test_custom_crc_width_below_8_rejected():
     """Width < 8 raised an obscure negative-shift error during table build."""
-    with pytest.raises(ValueError, match="between 8 and 32"):
+    with pytest.raises(ValueError, match="between 8 and 64"):
         CRCParams(width=4, polynomial=0x3, initial_value=0, final_xor=0)
 
 

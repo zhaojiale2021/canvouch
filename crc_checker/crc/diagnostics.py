@@ -1,4 +1,4 @@
-"""Run-time CRC configuration helpers and Profile-2 DataIDList parsing.
+"""Run-time CRC configuration helpers and Profile-2/22 DataIDList parsing.
 
 Kept out of ``config.py`` so the loader stays compact. These helpers inspect a
 built protection map; they never read files or traces.
@@ -12,7 +12,7 @@ from crc_checker.crc.profiles import profile_key_from_hint
 
 
 def parse_dataid_list(value) -> bytes:
-    """Parse a 16-byte AUTOSAR DataIDList (Profile 2) from config JSON.
+    """Parse a 16-byte AUTOSAR DataIDList (Profile 2/22) from config JSON.
 
     Accepts a 16-element list/tuple (ints or ``"0x.."`` strings), a 32-digit
     hex string (spaces, commas, colons, dashes and ``0x`` prefixes tolerated),
@@ -53,21 +53,21 @@ def parse_dataid_list(value) -> bytes:
     return data
 
 
-def drop_p02_without_list(warnings: list[str], protection_map) -> int:
-    """Drop Profile-2 checksums that have no DataIDList.
+def drop_list_profiles_without_list(warnings: list[str], protection_map) -> int:
+    """Drop Profile-2/22 checksums that have no DataIDList.
 
-    The list is a mandatory input for P02; verifying without it would compare
-    every frame against a CRC computed over the wrong input.
+    The list is a mandatory input for both profiles; verifying without it
+    would compare every frame against a CRC computed over the wrong input.
     """
     dropped = 0
     for prot_list in protection_map.messages.values():
         for prot in prot_list:
             if (prot.checksum_signal is not None
-                    and profile_key_from_hint(prot.e2e_profile) == 'p02'
+                    and profile_key_from_hint(prot.e2e_profile) in ('p02', 'p22')
                     and prot.dataid_list is None):
                 warnings.append(
                     f"{prot.frame_name}.{prot.checksum_signal.name}: "
-                    "Profile 2 needs crc.dataid_lists (16 bytes); "
+                    "Profile 2/22 needs crc.dataid_lists (16 bytes); "
                     "checksum dropped")
                 prot.checksum_signal = None
                 dropped += 1

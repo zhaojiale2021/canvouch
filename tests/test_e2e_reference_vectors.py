@@ -88,6 +88,15 @@ CRC_VECTORS = {
         (b"\x92\x6B\x55", 0xEE688A78),
         (b"\xFF\xFF\xFF\xFF", 0xFFFFFFFF),
     ]),
+    "CRC64/AUTOSAR": (0x995DC9BBDF1939FA, [
+        (b"\x00\x00\x00\x00", 0xF4A586351E1B9F4B),
+        (b"\xF2\x01\x83", 0x319C27668164F1C6),
+        (b"\x0F\xAA\x00\x55", 0x54C5D0F7667C1575),
+        (b"\x00\xFF\x55\x11", 0xA63822BE7E0704E6),
+        (b"\x33\x22\x55\xAA\xBB\xCC\xDD\xEE\xFF", 0x701ECEB219A8E5D5),
+        (b"\x92\x6B\x55", 0x5FAA96A9B59F3E4E),
+        (b"\xFF\xFF\xFF\xFF", 0xFFFFFFFF00000000),
+    ]),
 }
 
 
@@ -144,6 +153,56 @@ P01_OUTCOMES = [
     # Profile 1, DATAID_BOTH: DataID 0x0123 prepended low byte first.
     ("cc00000000000000", 0x0123, 0xCC),
     ("9101000000000000", 0x0123, 0x91),
+]
+
+P01A_OUTCOMES = [
+    # DATAID_ALT: low byte on even counters (0), high byte on odd (1).
+    ("ce00000000000000", 0x0123, 0xCE),
+    ("0201000000000000", 0x0123, 0x02),
+]
+
+P01L_OUTCOMES = [
+    # DATAID_LOW: low byte only.
+    ("ce00000000000000", 0x0123, 0xCE),
+    ("9301000000000000", 0x0123, 0x93),
+]
+
+P01N_OUTCOMES = [
+    # DATAID_NIBBLE: low byte + zero high byte; high nibble in payload byte 1.
+    ("2a10000000000000", 0x0123, 0, 0x2A),
+    ("7711000000000000", 0x0123, 0, 0x77),
+    # long example (SOME/IP): E2E header starts at byte 8
+    ("00000000000000007d10000000000000", 0x0123, 64, 0x7D),
+    ("00000000000000002011000000000000", 0x0123, 64, 0x20),
+]
+
+P07_OUTCOMES = [
+    # CRC(8) | length(4) | counter(4) | DataID(4) | payload; explicit DataID.
+    ("1fb2e737fcedbcd900000018000000000a0b0c0d00000000",
+     0x0A0B0C0D, 0, 0x1FB2E737FCEDBCD9),
+    ("7bde7268b8e9bc2700000018000000010a0b0c0d00000000",
+     0x0A0B0C0D, 0, 0x7BDE7268B8E9BC27),
+    # long example (SOME/IP): E2E header starts at byte 8
+    ("000000000000000017f7c817323865a800000020000000000a0b0c0d00000000",
+     0x0A0B0C0D, 64, 0x17F7C817323865A8),
+    ("0000000000000000739b5d48763c655600000020000000010a0b0c0d00000000",
+     0x0A0B0C0D, 64, 0x739B5D48763C6556),
+]
+
+P08_OUTCOMES = [
+    # CRC(4) | length(4) | counter(4) | DataID(4) | payload; explicit DataID.
+    ("41494e5200000014000000000a0b0c0d00000000",
+     0x0A0B0C0D, 0, 0x41494E52),
+    # long example (SOME/IP): E2E header starts at byte 8
+    ("0000000000000000e891e5a80000001c000000000a0b0c0d00000000",
+     0x0A0B0C0D, 64, 0xE891E5A8),
+]
+
+P22_OUTCOMES = [
+    # P22 shares the P02 CRC input, but supports a non-zero E2E offset.
+    ("1b01000000000000", 0, 0x1B),
+    ("9802000000000000", 0, 0x98),
+    ("00000000000000001401000000000000", 64, 0x14),
 ]
 
 P04_OUTCOMES = [
@@ -213,6 +272,61 @@ def test_profile5_reference_vectors(frame_hex, dataid, start_bit, expected):
 def test_profile1_reference_vectors(frame_hex, dataid, expected):
     """Profile 1 DATAID_BOTH: CRC8/SAE-J1850-ZERO with prepended DataID."""
     verdict = _verify("p01", bytes.fromhex(frame_hex), dataid=dataid)
+    assert verdict.is_pass, verdict.detail
+    assert verdict.expected_value == expected
+
+
+@pytest.mark.parametrize("frame_hex,dataid,expected", P01A_OUTCOMES)
+def test_profile1_alt_reference_vectors(frame_hex, dataid, expected):
+    """Profile 1 DATAID_ALT picks low/high DataID byte by counter parity."""
+    verdict = _verify("p01a", bytes.fromhex(frame_hex), dataid=dataid)
+    assert verdict.is_pass, verdict.detail
+    assert verdict.expected_value == expected
+
+
+@pytest.mark.parametrize("frame_hex,dataid,expected", P01L_OUTCOMES)
+def test_profile1_low_reference_vectors(frame_hex, dataid, expected):
+    """Profile 1 DATAID_LOW prepends only the DataID low byte."""
+    verdict = _verify("p01l", bytes.fromhex(frame_hex), dataid=dataid)
+    assert verdict.is_pass, verdict.detail
+    assert verdict.expected_value == expected
+
+
+@pytest.mark.parametrize("frame_hex,dataid,start_bit,expected", P01N_OUTCOMES)
+def test_profile1_nibble_reference_vectors(frame_hex, dataid, start_bit, expected):
+    """Profile 1 DATAID_NIBBLE matches the P11 nibble CRC input."""
+    verdict = _verify(
+        "p01n", bytes.fromhex(frame_hex), dataid=dataid, start_bit=start_bit)
+    assert verdict.is_pass, verdict.detail
+    assert verdict.expected_value == expected
+
+
+@pytest.mark.parametrize("frame_hex,dataid,start_bit,expected", P07_OUTCOMES)
+def test_profile7_reference_vectors(frame_hex, dataid, start_bit, expected):
+    """Profile 7: CRC64/AUTOSAR over the header, explicit 32-bit DataID."""
+    verdict = _verify(
+        "p07", bytes.fromhex(frame_hex), dataid=dataid, start_bit=start_bit,
+        length=64, byte_order="big_endian")
+    assert verdict.is_pass, verdict.detail
+    assert verdict.expected_value == expected
+
+
+@pytest.mark.parametrize("frame_hex,dataid,start_bit,expected", P08_OUTCOMES)
+def test_profile8_reference_vectors(frame_hex, dataid, start_bit, expected):
+    """Profile 8: CRC32/AUTOSAR over the 4/4/4/4 header, explicit DataID."""
+    verdict = _verify(
+        "p08", bytes.fromhex(frame_hex), dataid=dataid, start_bit=start_bit,
+        length=32, byte_order="big_endian")
+    assert verdict.is_pass, verdict.detail
+    assert verdict.expected_value == expected
+
+
+@pytest.mark.parametrize("frame_hex,start_bit,expected", P22_OUTCOMES)
+def test_profile22_reference_vectors(frame_hex, start_bit, expected):
+    """Profile 22: CRC8/H2F + DataIDList[counter], like P02 but offset-aware."""
+    verdict = _verify(
+        "p22", bytes.fromhex(frame_hex), dataid_list=bytes(range(1, 17)),
+        start_bit=start_bit)
     assert verdict.is_pass, verdict.detail
     assert verdict.expected_value == expected
 
@@ -313,15 +427,22 @@ def test_reference_corruption_is_reported():
 @pytest.mark.parametrize("comment,expected", [
     ("E2E Profile 4 CRC", "p04"),
     ("E2E Profile 6 CRC", "p06"),
+    ("E2E Profile 7 CRC", "p07"),
+    ("E2E Profile 8 CRC", "p08"),
+    ("E2E Profile 22 CRC", "p22"),
     ("E2E Profile 11 CRC", "p11"),
     ("E2E Profile 11 NIBBLE CRC", "p11n"),
     ("E2E Profile 1A CRC", "p01"),
+    ("E2E Profile 1A ALT CRC", "p01a"),
+    ("E2E Profile 1A LOW CRC", "p01l"),
+    ("E2E Profile 1A NIBBLE CRC", "p01n"),
     ("E2E Profile 5 CRC", "p05"),
     ("E2E Profile 2 CRC", "p02"),
-    # Not implemented yet: must be skipped, never verified as generic CRC8.
-    ("E2E Profile 7 CRC", "skip"),
-    ("E2E Profile 8 CRC", "skip"),
-    ("E2E Profile 22 CRC", "skip"),
+    # Profile 11 defines only BOTH and NIBBLE.
+    ("E2E Profile 11 ALT CRC", "skip"),
+    ("E2E Profile 11 LOW CRC", "skip"),
+    # Unknown profile numbers are skipped, never verified as generic CRC8.
+    ("E2E Profile 9 CRC", "skip"),
 ])
 def test_profile_comment_classification(comment, expected):
     """Profile comments map to their profile key or to 'skip'."""
@@ -366,10 +487,47 @@ def test_auto_classify_applies_new_profile_layout(comment, preset, profile_name)
     assert prot.e2e_profile == profile_name
 
 
+def test_auto_classify_applies_p07_layout():
+    """A Profile 7 comment applies CRC64 + explicit-DataID layout."""
+    pm = DBCProtectionMap()
+    prot = _comment_prot("E2E Profile 7 CRC", 64)
+    pm.messages = {0x200: [prot]}
+    pm.apply_comment_classification(None)
+    assert prot.crc_params.name == "CRC64/AUTOSAR"
+    assert prot.e2e_profile == "Profile 7"
+    assert prot.crc_range.dataid_in_crc is False
+
+
+def test_auto_classify_applies_p08_layout():
+    """A Profile 8 comment applies CRC32 + explicit-DataID layout."""
+    pm = DBCProtectionMap()
+    prot = _comment_prot("E2E Profile 8 CRC", 32)
+    pm.messages = {0x200: [prot]}
+    pm.apply_comment_classification(None)
+    assert prot.crc_params.name == "CRC32/AUTOSAR"
+    assert prot.e2e_profile == "Profile 8"
+    assert prot.crc_range.dataid_in_crc is False
+
+
+@pytest.mark.parametrize("comment,profile_name,mode", [
+    ("E2E Profile 1A ALT CRC", "Profile 1 (ALT)", "alt"),
+    ("E2E Profile 1A LOW CRC", "Profile 1 (LOW)", "low"),
+    ("E2E Profile 1A NIBBLE CRC", "Profile 1 (nibble)", "nibble"),
+])
+def test_auto_classify_applies_p01_modes(comment, profile_name, mode):
+    """Profile 1 DataID-mode comments apply their variant layout."""
+    pm = DBCProtectionMap()
+    prot = _comment_prot(comment, 8)
+    pm.messages = {0x200: [prot]}
+    pm.apply_comment_classification(None)
+    assert prot.e2e_profile == profile_name
+    assert prot.crc_range.dataid_mode == mode
+
+
 def test_unsupported_profile_comment_drops_checksum():
     """An unimplemented profile is skipped, not verified against CRC8."""
     pm = DBCProtectionMap()
-    prot = _comment_prot("E2E Profile 7 CRC", 16)
+    prot = _comment_prot("E2E Profile 9 CRC", 16)
     pm.messages = {0x200: [prot]}
     assert pm.apply_comment_classification(None) == 1
     assert prot.checksum_signal is None
@@ -411,6 +569,9 @@ def test_profile11_nibble_hint_and_comment():
     """DataID hints and DBC comments can select DATAID_NIBBLE."""
     assert profile_key_from_hint("Profile 11 NIBBLE") == "p11n"
     assert profile_key_from_hint("Profile 11") == "p11"
+    assert profile_key_from_hint("Profile 1A ALT") == "p01a"
+    assert profile_key_from_hint("Profile 1A LOW") == "p01l"
+    assert profile_key_from_hint("Profile 1A NIBBLE") == "p01n"
     pm = DBCProtectionMap()
     prot = _comment_prot("E2E Profile 11 NIBBLE CRC", 8)
     pm.messages = {0x200: [prot]}
@@ -438,7 +599,7 @@ def test_config_assigns_p02_list_and_verifies():
     )
     counts = apply_crc_config(cfg, pm)
     assert counts["dataid_lists"] == 1
-    assert counts["p02_dropped"] == 0
+    assert counts["dataid_list_dropped"] == 0
     assert prot.e2e_profile == "Profile 2"
     assert prot.dataid_list == bytes(range(16))
 
@@ -456,6 +617,46 @@ def test_config_drops_p02_without_list():
     pm.messages = {0x700: [prot]}
     cfg = RunConfig(crc_auto_classify=True)
     counts = apply_crc_config(cfg, pm)
-    assert counts["p02_dropped"] == 1
+    assert counts["dataid_list_dropped"] == 1
     assert prot.checksum_signal is None
     assert any("crc.dataid_lists" in warning for warning in cfg.warnings)
+
+
+def test_config_drops_p22_without_list():
+    """Profile 22 also requires a DataIDList and is dropped without one."""
+    prot = MessageProtection(frame_id=0x710, frame_name="P22", dlc=8)
+    prot.pair_suffix = "P22"
+    prot.checksum_signal = SignalInfo(name="P22_CRC", start_bit=0, length=8)
+    prot.checksum_comment = "E2E Profile 22 CRC"
+    pm = DBCProtectionMap()
+    pm.messages = {0x710: [prot]}
+    cfg = RunConfig(crc_auto_classify=True)
+    counts = apply_crc_config(cfg, pm)
+    assert counts["dataid_list_dropped"] == 1
+    assert prot.checksum_signal is None
+    assert any("crc.dataid_lists" in warning for warning in cfg.warnings)
+
+
+def test_config_assigns_p22_list_and_verifies():
+    """Profile 22 uses the same DataIDList config as Profile 2."""
+    prot = MessageProtection(frame_id=0x710, frame_name="P22", dlc=8)
+    prot.pair_suffix = "P22"
+    prot.checksum_signal = SignalInfo(name="P22_CRC", start_bit=0, length=8)
+    prot.checksum_comment = "E2E Profile 22 CRC"
+    pm = DBCProtectionMap()
+    pm.messages = {0x710: [prot]}
+    cfg = RunConfig(
+        crc_auto_classify=True,
+        crc_dataid_lists={"P22": list(range(1, 17))},
+    )
+    counts = apply_crc_config(cfg, pm)
+    assert counts["dataid_lists"] == 1
+    assert counts["dataid_list_dropped"] == 0
+    assert prot.e2e_profile == "Profile 22"
+    assert prot.dataid_list == bytes(range(1, 17))
+
+    frame = CanFrame(
+        timestamp=0.0, arbitration_id=0x710, dlc=8,
+        data=bytes.fromhex("1b01000000000000"))
+    verdict = CRCVerifier().verify(frame, prot)
+    assert verdict.is_pass, verdict.detail

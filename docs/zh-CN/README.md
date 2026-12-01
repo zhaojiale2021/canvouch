@@ -112,7 +112,7 @@ docker run --rm -p 8000:8000 canvouch
 | 需求 | 工具提供 |
 | --- | --- |
 | **自动识别保护信号** | 前缀（`Checksum_*`、`CRC_*`）与后缀（`*_CRC`、`*_Counter`）、多 E2E 实例、传感器总线标记、BlockCounter 排除 —— 全部由 YAML 正则驱动 |
-| **E2E Profile 校验** | Profile 5（CRC16/CCITT，DataID 追加，字节交换）、Profile 1/1A（CRC8/SAE-J1850-ZERO，DataID 前置，4-bit 计数器）、Profile 2（CRC8/H2F，16 字节 DataIDList 按计数器索引）、Profile 4（CRC32/AUTOSAR，显式 DataID）、Profile 6（CRC16/CCITT，DataID 高字节在前追加）、Profile 11 BOTH/NIBBLE；其余 Profile 号会被跳过而不是猜测 |
+| **E2E Profile 校验** | Profile 5（CRC16/CCITT，DataID 追加，字节交换）、Profile 1/1A BOTH/ALT/LOW/NIBBLE（CRC8/SAE-J1850-ZERO）、Profile 2（CRC8/H2F，16 字节 DataIDList 按计数器索引）、Profile 4（CRC32/AUTOSAR，显式 DataID）、Profile 6（CRC16/CCITT，DataID 高字节在前追加）、Profile 7（CRC64/AUTOSAR，显式 32 位 DataID）、Profile 8（CRC32/AUTOSAR，显式 4/4/4/4 头）、Profile 11 BOTH/NIBBLE、Profile 22（CRC8/H2F + DataIDList）；其余 Profile 号会被跳过而不是猜测 |
 | **非 CRC 校验和** | SUM8、SUM8/XOR-FF、XOR8/SEED，可按 DBC 注释逐报文选择 |
 | **多种 trace 格式** | BLF、ASC、MF4/MDF4、TRC、CSV、LOG、SQLite（MF4/MDF4 需要 `python-can[mf4]`） |
 | **大 trace** | 流式校验、CRC 引擎缓存、RC 趋势图抽稀、报告体积上限保护 |
@@ -129,7 +129,7 @@ docker run --rm -p 8000:8000 canvouch
 | 预设 | 用途 | 状态 |
 | --- | --- | --- |
 | `CRC16/CCITT` | AUTOSAR E2E Profile 5 / 6 | ✅ 已用实际数据验证（P5） |
-| `CRC8/SAE-J1850-ZERO` | AUTOSAR E2E Profile 1 / 1A / 11（BOTH/NIBBLE） | ✅ 已用实际数据验证 |
+| `CRC8/SAE-J1850-ZERO` | AUTOSAR E2E Profile 1 / 1A / 11（BOTH/ALT/LOW/NIBBLE） | ✅ 已用实际数据验证 |
 | `CRC8/SAE-J1850` | DBC 注释描述的校验和 | ✅ 已用实际数据验证 |
 | `SUM8/XOR-FF` | 字节求和 `& 0xFF` 后再 `XOR 0xFF` | ✅ 已用实际数据验证 |
 | `XOR8/SEED` | 带常量 seed 的逐字节异或 | ✅ 已用实际数据验证 |
@@ -195,7 +195,7 @@ rolling_counter:
 | | `auto_classify` | 按 DBC 注释逐报文选择算法 |
 | | `profile_by_width` | 2 字节 CRC → Profile 5，1 字节 → Profile 1 |
 | | `profiles` | 按 Profile 覆盖（算法、DataID 布局/模式、范围、计数器上限） |
-| | `dataid_lists` | Profile 2：逐报文 16 字节 DataIDList（数组或十六进制字符串） |
+| | `dataid_lists` | Profile 2/22：逐报文 16 字节 DataIDList（数组或十六进制字符串） |
 | | `range_overrides` / `skip` | 逐报文范围 / 不校验的信号 |
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
 | | `start_byte` / `end_byte` | `custom_range` 的起止字节（`-1` = 帧尾） |

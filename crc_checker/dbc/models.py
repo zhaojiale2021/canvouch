@@ -33,7 +33,7 @@ class MessageProtection:  # pylint: disable=too-many-instance-attributes
     dataid: int | None = None                                  # 16-bit DataID from AUTOSAR E2E
     dataid_name: str = ""            # Entry name matched in DataIDMap (msg/signal name)
     dataid_source: str = ""          # Where the value came from (workbook/default/comment)
-    # Profile 2: 16-byte DataIDList indexed by the counter low nibble.
+    # Profile 2/22: 16-byte DataIDList indexed by the counter low nibble.
     # Supplied per message through crc.dataid_lists.
     dataid_list: bytes | None = None
     crc_profile: str = ""               # Profile hint from DataID (e.g. "Profile 1A")
@@ -251,7 +251,17 @@ class DBCProtectionMap(ProtectionMapOps):
                     prot.checksum_signal = None
                     applied += 1
                     continue
-                if algo in ('p02', 'p04', 'p05', 'p06', 'p11', 'p11n'):
+                if algo in ('p01', 'p01a', 'p01l', 'p01n'):
+                    # Profile 1 variants: DataID parsed from the comment
+                    # ("DataID：0x00EB"). The DataID workbook is applied first
+                    # and is the explicit artifact, so the comment only fills
+                    # groups the workbook did not cover.
+                    dataid = parse_dataid_from_comment(prot.checksum_comment)
+                    if dataid is not None and prot.dataid is None:
+                        prot.dataid = dataid
+                        prot.dataid_source = "DBC comment"
+                if algo in ('p01a', 'p01l', 'p01n', 'p02', 'p04', 'p05', 'p06',
+                            'p07', 'p08', 'p11', 'p11n', 'p22'):
                     # The comment names an E2E profile. When the profile table
                     # selected it already, that group owns params/range/DataID;
                     # with auto_classify alone it never ran, and keeping the
@@ -288,15 +298,6 @@ class DBCProtectionMap(ProtectionMapOps):
                         # which is applied after classification.
                         prot.rc_max_valid = None
                 if algo == 'p01':
-                    # Profile 1A: CRC8/SAE-J1850-ZERO, DataID parsed
-                    # from the comment ("DataID：0x00EB"). The DataID workbook
-                    # is applied first and is the explicit artifact, so the
-                    # comment only fills groups the workbook did not cover —
-                    # a parsed comment must not overwrite a loaded entry.
-                    dataid = parse_dataid_from_comment(prot.checksum_comment)
-                    if dataid is not None and prot.dataid is None:
-                        prot.dataid = dataid
-                        prot.dataid_source = "DBC comment"
                     if profile_key_from_hint(prot.e2e_profile) != 'p01':
                         # Comment-only P01 (no profile table): apply the
                         # configured (or built-in) P01 layout and counter limit.
@@ -650,7 +651,7 @@ class DBCProtectionMap(ProtectionMapOps):
         return applied
 
     def _apply_dataid_lists(self, lists: dict) -> int:
-        """Assign 16-byte DataIDLists to matching protection groups (Profile 2).
+        """Assign 16-byte DataIDLists to matching protection groups (Profile 2/22).
 
         Keys may be frame IDs (``"0x123"``/``291``), frame names
         (``"Msg_P02"``), pair suffixes or checksum signal names (most specific

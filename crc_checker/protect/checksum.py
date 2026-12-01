@@ -12,16 +12,40 @@ from crc_checker.verify.models import VerifyVerdict
 
 
 def _dataid_list_index(frame: CanFrame, protection: MessageProtection,
-                       crc_range: CRCRange) -> int | None:
-    """Counter index into a Profile-2 DataIDList (low nibble, 0..15)."""
+                       crc_range: CRCRange, cs_signal) -> int | None:
+    """Counter index into a Profile-2/22 DataIDList (low nibble, 0..15).
+
+    ``dataid_list_index_byte`` is relative to the CRC field, so an E2E header
+    at a non-zero offset still reads the byte after the CRC (byte 1 of the
+    header).
+    """
     byte_index = crc_range.dataid_list_index_byte
     if byte_index >= 0:
+        byte_index += cs_signal.start_bit // 8
         return frame.data[byte_index] & 0x0F if byte_index < len(frame.data) else None
     rc_signal = protection.rolling_counter_signal
     if rc_signal is not None:
         return extract_signal_bits(
             frame.data, rc_signal.start_bit, rc_signal.length,
             rc_signal.byte_order) & 0x0F
+    return None
+
+
+def _counter_nibble(frame: CanFrame, protection: MessageProtection,
+                    cs_signal) -> int | None:
+    """Counter low nibble for Profile 1 DATAID_ALT.
+
+    Prefers the DBC rolling-counter signal; falls back to the byte after the
+    CRC field, which is where Profile 1/11 place the counter.
+    """
+    rc_signal = protection.rolling_counter_signal
+    if rc_signal is not None:
+        return extract_signal_bits(
+            frame.data, rc_signal.start_bit, rc_signal.length,
+            rc_signal.byte_order) & 0x0F
+    byte_index = (cs_signal.start_bit + cs_signal.length) // 8
+    if 0 <= byte_index < len(frame.data):
+        return frame.data[byte_index] & 0x0F
     return None
 
 
@@ -98,10 +122,18 @@ class CRCVerifier(ProtectionAlgorithm):
         # counter low nibble; other profiles use the configured DataID value.
         selected_dataid = protection.dataid
         if protection.dataid_list is not None:
-            index = _dataid_list_index(frame, protection, crc_range)
+            index = _dataid_list_index(frame, protection, crc_range, cs_signal)
             if index is None:
                 return None
             selected_dataid = protection.dataid_list[index]
+        if crc_range.dataid_mode == "alt" and selected_dataid is not None:
+            # DATAID_ALT: low DataID byte on even counters, high byte on odd.
+            counter = _counter_nibble(frame, protection, cs_signal)
+            if counter is None:
+                return None
+            selected_dataid = ((selected_dataid & 0xFF) if counter % 2 == 0
+                               else ((selected_dataid >> 8) & 0xFF))
+            crc_range = replace(crc_range, dataid_mode="low")
         if selected_dataid is not None and crc_range.dataid is None:
             crc_range = replace(crc_range, dataid=selected_dataid)
 

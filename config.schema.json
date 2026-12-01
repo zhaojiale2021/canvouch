@@ -130,7 +130,7 @@
         },
         "profiles": {
           "type": "object",
-          "description": "Per-profile overrides (p01 / p02 / p04 / p05 / p06 / p11 / p11n).",
+          "description": "Per-profile overrides (p01 / p01a / p01l / p01n / p02 / p04 / p05 / p06 / p07 / p08 / p11 / p11n / p22).",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": true

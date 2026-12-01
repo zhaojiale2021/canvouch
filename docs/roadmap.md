@@ -14,7 +14,7 @@ it, and compare runs over time.
 | --- | --- | --- |
 | Input | DBC (single/list/merge, per-channel selection), BLF/ASC/MF4/MDF4/TRC/CSV/LOG/SQLite traces (MDF3 rejected with a clear error), DataID `.xlsx`/`.xls`/JSON | High |
 | Signal discovery | Prefix/suffix regexes, bus markers, indexed instances, block-counter exclusion, custom YAML | High |
-| Algorithms | E2E P1/1A/P2/P4/P5/P6/P11 (BOTH/NIBBLE), CRC8/16/32 presets, SUM8, SUM8/XOR-FF, XOR8/SEED, custom params, DBC-comment classification, per-message overrides/profiles | High |
+| Algorithms | E2E P1/1A (BOTH/ALT/LOW/NIBBLE)/P2/P4/P5/P6/P7/P8/P11 (BOTH/NIBBLE)/P22, CRC8/16/32/64 presets, SUM8, SUM8/XOR-FF, XOR8/SEED, custom params, DBC-comment classification, per-message overrides/profiles | High |
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes | High |
 | Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), self-contained HTML with byte highlighting, RC trend charts, split reports (all parts announced) | High |
 | Web | Project mode, manual upload, sample traces, async jobs, cancel, token gate, upload caps, version panel | Medium |
@@ -107,7 +107,6 @@ candidates by pass rate and coverage.
 
 | Item | Rationale |
 | --- | --- |
-| **E2E Profile 7 / 8 / 22** | CRC64 (P07), P08/P22 layouts and the remaining sequence rules; requested by ADAS/body projects |
 | **ARXML / DBC-attribute configuration import** | Read E2E config from the same source the firmware uses |
 | **Multi-trace batch dashboard** | One summary across a test suite, with per-trace drill-down |
 | **Windows portable package** | Zip with embedded Python + committed frontend; no install, no Node |
@@ -121,8 +120,7 @@ candidates by pass rate and coverage.
 
 | Capability | v0.2 | v0.3 | v0.4 | v0.5+ |
 | --- | --- | --- | --- | --- |
-| E2E P1/1A/P2/P4/P5/P6/P11 | ✅ | | | |
-| E2E P7/P8/P22 | | | | ◻ |
+| E2E P1/1A/P2/P4/P5/P6/P7/P8/P11/P22 | ✅ | | | |
 | Comment classification | ✅ | width diagnostics | | |
 | Algorithm discovery | | | ◻ | |
 | Resolved-config explain | | ✅ | | |

@@ -39,7 +39,7 @@ from crc_checker.file_types import TRACE_EXTENSIONS
 from crc_checker.crc.presets import get_preset
 from crc_checker.crc.custom import parse_custom_crc
 from crc_checker.crc.diagnostics import (
-    drop_p02_without_list,
+    drop_list_profiles_without_list,
     parse_dataid_list,
     warn_crc_width_mismatches,
 )
@@ -396,9 +396,9 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
 
     Returns:
         Counts per step, for verbose logging (keys: profiles, dataid_lists,
-        p02_dropped, range_overrides, skip, auto_classify, overrides).
+        dataid_list_dropped, range_overrides, skip, auto_classify, overrides).
     """
-    counts = {"profiles": 0, "dataid_lists": 0, "p02_dropped": 0,
+    counts = {"profiles": 0, "dataid_lists": 0, "dataid_list_dropped": 0,
               "range_overrides": 0, "skip": 0, "auto_classify": 0,
               "overrides": 0}
 
@@ -441,7 +441,8 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     if cfg.crc_overrides:
         counts["overrides"] = protection_map.apply_crc_overrides(cfg.crc_overrides)
 
-    counts["p02_dropped"] = drop_p02_without_list(cfg.warnings, protection_map)
+    counts["dataid_list_dropped"] = drop_list_profiles_without_list(
+        cfg.warnings, protection_map)
 
     if cfg.rc_max_valid is not None:
         protection_map.apply_rc_config(max_valid=cfg.rc_max_valid)
@@ -475,7 +476,8 @@ CONFIG_SCHEMA_DOC = """
     // },
     // "profile_by_width": true,        // E2E profile from the CRC signal width
     //                                   // (2 bytes -> Profile 5, 1 -> Profile 1;
-    //                                   // P4/P6/P11 need a comment or crc.profiles key)
+    //                                   // P2/P4/P6/P7/P8/P11/P22 need a comment or
+    //                                   // crc.profiles key)
     // "profiles": {                    // per-profile overrides; unlisted fields keep
     //   "p01": {                       // the built-in value
     //     "preset": "CRC8/SAE-J1850-ZERO",   // CRC preset name
@@ -495,7 +497,7 @@ CONFIG_SCHEMA_DOC = """
     //     "mode": "custom_range", "start_byte": 13, "end_byte": 32
     //   }
     // },
-    // "dataid_lists": {                // Profile 2 only: 16 bytes, indexed by
+    // "dataid_lists": {                // Profile 2/22 only: 16 bytes, indexed by
     //   "Msg_P02": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
     //                                   // the counter low nibble; a hex string
     //                                   // "000102...0f" is accepted too

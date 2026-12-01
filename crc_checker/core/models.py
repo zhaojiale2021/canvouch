@@ -34,9 +34,9 @@ class CRCParams:
         # raise an obscure "negative shift count" from deep inside it.
         if isinstance(self.width, bool) or not isinstance(self.width, int):
             raise ValueError(f"CRC width must be an integer, got {self.width!r}")
-        if not 8 <= self.width <= 32:
+        if not 8 <= self.width <= 64:
             raise ValueError(
-                f"CRC width must be between 8 and 32 bits, got {self.width}")
+                f"CRC width must be between 8 and 64 bits, got {self.width}")
         if not isinstance(self.checksum_type, str):
             raise ValueError(
                 f"Unknown checksum type {self.checksum_type!r}. "
