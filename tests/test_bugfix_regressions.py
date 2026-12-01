@@ -943,10 +943,16 @@ def test_first_rc_sample_out_of_range_is_invalid():
     protection = MessageProtection(frame_id=0x100, frame_name="M", dlc=8,
                                    rolling_counter_signal=signal,
                                    rc_max_valid=14)
-    verdict = RollingCounterVerifier().verify(
+    verifier = RollingCounterVerifier()
+    result = verifier.verify(
         CanFrame(arbitration_id=0x100, timestamp=0.0, dlc=8,
                  data=bytes([15] + [0] * 7)), protection)
-    assert verdict is not None
+    # The first failure opens an episode and is emitted on flush (or when the
+    # episode closes), so a stuck invalid counter folds into one verdict.
+    assert result is None
+    verdicts = verifier.flush()
+    assert len(verdicts) == 1
+    verdict = verdicts[0]
     assert verdict.is_pass is False
     assert verdict.detail.startswith("INVALID")
 

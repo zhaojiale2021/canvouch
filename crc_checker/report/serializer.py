@@ -55,6 +55,7 @@ def report_to_dict(report, only_failures: bool = False) -> dict:
             "dataid_name": verdict.dataid_name,
             "dataid_profile": verdict.dataid_profile,
             "crc_algorithm": verdict.crc_algorithm,
+            "e2e_status": verdict.e2e_status,
             "repeat_count": verdict.repeat_count,
         }
         for verdict in report.verdicts

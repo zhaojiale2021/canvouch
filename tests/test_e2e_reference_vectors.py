@@ -1,12 +1,16 @@
-"""Known-answer vectors from the AUTOSAR E2E reference implementation.
+"""Known-answer vectors from independent AUTOSAR E2E implementations.
 
-The vectors and check values below were copied from
-https://github.com/zariiii9003/autosar-e2e (MIT, Copyright (c) Artur Drogunow),
-tests ``test_crc.py`` / ``test_p01.py`` / ``test_p04.py`` / ``test_p05.py`` /
-``test_p06.py`` / ``test_p11.py``. That project is an independent C
-implementation of the AUTOSAR E2E protocol, so these vectors pin our CRC
-presets and profile layouts to a second implementation rather than to our own
-assumptions.
+P01/P02/P04/P05/P06/P07/P11 vectors and CRC check values were copied from
+https://github.com/zariiii9003/autosar-e2e (MIT, Copyright (c) Artur
+Drogunow), tests ``test_crc.py`` / ``test_p01.py`` / ``test_p02.py`` /
+``test_p04.py`` / ``test_p05.py`` / ``test_p06.py`` / ``test_p07.py`` /
+``test_p11.py``. That project is an independent C implementation of the
+AUTOSAR E2E protocol, so these vectors pin our CRC presets and profile
+layouts to a second implementation rather than to our own assumptions.
+
+P08 and P22 vectors were copied from
+https://github.com/handohun/autosar-e2e (MIT OR Apache-2.0, Copyright (c) DoHun
+Han), the ``profile8`` / ``profile22`` unit tests.
 
 Covered: Profile 1 BOTH/ALT/LOW/NIBBLE, Profile 2, 4, 5, 6, 7, 8,
 Profile 11 BOTH/NIBBLE and Profile 22. Profile 11 defines only BOTH and
@@ -403,10 +407,10 @@ def test_profile2_wrong_list_entry_fails():
 
 
 def test_profile4_does_not_inject_an_implicit_dataid():
-    """Profile 4 transmits the DataID; a configured value must not be prepended.
+    """Profile 4 transmits the DataID; the CRC input is unchanged.
 
-    The CRC covers the explicit header field, so a mismatching configured
-    DataID still yields the same expected value (and a pass).
+    A mismatching configured DataID does not change the CRC value, but the
+    header-field check reports DataIdError.
     """
     frame = bytes.fromhex("001000000a0b0c0d862b055600000000")
     good = _verify("p04", frame, dataid=0x0A0B0C0D, start_bit=64, length=32,
@@ -414,7 +418,9 @@ def test_profile4_does_not_inject_an_implicit_dataid():
     wrong_dataid = _verify("p04", frame, dataid=0xDEADBEEF, start_bit=64,
                            length=32, byte_order="big_endian")
     assert good.expected_value == wrong_dataid.expected_value == 0x862B0556
-    assert wrong_dataid.is_pass
+    assert good.is_pass
+    assert not wrong_dataid.is_pass
+    assert wrong_dataid.e2e_status == "DataIdError"
 
 
 def test_reference_corruption_is_reported():

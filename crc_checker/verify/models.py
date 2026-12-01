@@ -24,6 +24,10 @@ class VerifyVerdict:  # pylint: disable=too-many-instance-attributes
     dataid_name: str = ""           # DataID entry name (message/signal name) for display
     dataid_profile: str = ""        # E2E profile hint (e.g. "Profile Variant 1A")
     crc_algorithm: str = ""         # CRC algorithm name used (e.g. "CRC16/CCITT")
+    # Richer E2E status (AUTOSAR-style): Ok / OkSomeLost / Repeated /
+    # WrongSequence / CrcError / DataIdError / DataLengthError / Invalid.
+    # Empty for verdicts produced by algorithms that do not model E2E status.
+    e2e_status: str = ""
     repeat_count: int = 1           # Consecutive failing frames folded into this verdict
     channel: int = 0                # Trace channel the frame came from
 

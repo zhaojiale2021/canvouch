@@ -52,6 +52,7 @@ from crc_checker.dataid.parser import (
     parse_dataid_xlsx_multi,
 )
 from crc_checker.patterns import NamingPatterns, load_naming_patterns
+from crc_checker.config_example import generate_example_config  # pylint: disable=unused-import
 
 
 def _get_xlsx_sheet_names(xlsx_path: str) -> list[str]:
@@ -112,6 +113,7 @@ class RunConfig:
     only_failures: bool = False                 # Show failures only
     max_report_sections: int | None = None      # Per-report section cap (0 = unlimited)
     rc_max_valid: int | None = None             # Max valid RC value (None = auto from bit length)
+    rc_max_delta: int = 1                       # Max accepted counter jump (OkSomeLost up to this)
 
     # Derived / resolved fields
     _resolved_paths: dict = field(default_factory=dict, repr=False)
@@ -446,8 +448,8 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     counts["dataid_list_dropped"] = drop_list_profiles_without_list(
         cfg.warnings, protection_map)
 
-    if cfg.rc_max_valid is not None:
-        protection_map.apply_rc_config(max_valid=cfg.rc_max_valid)
+    protection_map.apply_rc_config(
+        max_valid=cfg.rc_max_valid, max_delta=cfg.rc_max_delta)
 
     warn_crc_width_mismatches(cfg.warnings, protection_map)
 
@@ -564,8 +566,10 @@ CONFIG_SCHEMA_DOC = """
 
   // === Rolling Counter ===
   "rc": {
-    "max_valid": 14                      // Max valid RC value before wrap to 0
+    "max_valid": 14,                     // Max valid RC value before wrap to 0
                                          // (null = auto: 2^length - 1)
+    "max_delta": 1                       // Max accepted counter jump; 1 = strict,
+                                         // >1 reports small gaps as OkSomeLost
   }
 }
 """
@@ -596,7 +600,7 @@ _SECTION_KEYS = {
         "checksum_patterns", "rc_patterns",
     },
     "output": {"format", "file", "only_failures", "max_report_sections"},
-    "rc": {"max_valid"},
+    "rc": {"max_valid", "max_delta"},
 }
 _CHECKSUM_TYPES = {"crc", "sum", "sum_xor", "xor_seed"}
 
@@ -916,82 +920,12 @@ def load_config(config_path: str) -> RunConfig:
         if cfg.rc_max_valid is not None:
             cfg.rc_max_valid = _require_int(cfg.rc_max_valid, "rc.max_valid",
                                             minimum=0)
+        raw_delta = rc_cfg.get("max_delta")
+        if raw_delta is not None:
+            cfg.rc_max_delta = _require_int(raw_delta, "rc.max_delta",
+                                            minimum=1)
 
     # Resolve relative paths
     cfg.resolve_paths(base_dir)
 
     return cfg
-
-
-def generate_example_config(output_path: str):
-    """Write an annotated example config file."""
-    example = {
-        "_comment": "CanVouch configuration file. Remove _comment fields before use.",
-        "dbc": "dbc/",
-        "dbcs": [],
-        "dbc_merge": False,
-        "traces": ["test_data/trace.blf"],
-        "crc": {
-            "_comment": "Use 'preset' for built-in, or 'custom' for custom algorithm.",
-            "preset": "CRC8/AUTOSAR",
-            "byte_swap": False,
-            "profile_by_width": False,
-            "_profiles_comment": (
-                "Optional per-profile overrides; unlisted fields keep the built-in value. "
-                "Profile keys: p01/p01a/p01l/p01n (Profile 1 BOTH/ALT/LOW/NIBBLE), "
-                "p02 (Profile 2, needs dataid_lists), p04 (Profile 4), p05 (Profile 5), "
-                "p06 (Profile 6), p07 (Profile 7, CRC64), p08 (Profile 8), "
-                "p11/p11n (Profile 11 BOTH/NIBBLE), p22 (Profile 22, needs dataid_lists). "
-                "Example: {\"p01\": {\"preset\": \"CRC8/SAE-J1850-ZERO\", "
-                "\"dataid_position\": \"prepend\", \"byte_swap\": false, "
-                "\"counter_max_valid\": 14, "
-                "\"range\": {\"mode\": \"custom_range\", \"start_byte\": 0, \"end_byte\": -1}}}"
-            ),
-            "profiles": {},
-            "_dataid_lists_comment": (
-                "Profile 2/22 only: a 16-byte DataIDList per message, indexed by the "
-                "counter low nibble. Example: "
-                "{\"Msg_P02\": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]}"
-            ),
-            "dataid_lists": {},
-            "_range_overrides_comment": (
-                "Per-message/signal CRC range, keyed by frame id/name or checksum signal "
-                "name. Example: {\"CCU_1_CRC_2\": {\"mode\": \"custom_range\", "
-                "\"start_byte\": 13, \"end_byte\": 32}}"
-            ),
-            "range_overrides": {},
-            "skip": [],
-            "overrides": {}
-        },
-        "range": {
-            "_comment": "mode: full_payload | exclude_crc | custom_range",
-            "mode": "exclude_crc",
-            "start_byte": 0,
-            "end_byte": -1
-        },
-        "dataid": {
-            "_comment": "Optional E2E DataID. Use 'json' for fast preprocessed format.",
-            "xlsx": "test_dbc/dataid.xlsx",
-            "sheet": ["DBC_V2.5 ADAS1", "DBC_V2.5 ADAS2"],
-            "mapping": "hi_lo_two_cols",
-            "mapping_file": None,
-            "json": "test_dbc/dataid.json"
-        },
-        "filter": {
-            "_comment": "Optional. max_frames: omitted/null = default 6000, 0 = unlimited.",
-            "frame_ids": None,
-            "max_frames": 6000
-        },
-        "output": {
-            "format": "html",
-            "file": "report.html",
-            "only_failures": False,
-            "max_report_sections": None
-        },
-        "rc": {
-            "_comment": "Optional RC range config. Remove to auto-detect from bit length.",
-            "max_valid": None
-        }
-    }
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(example, f, indent=2, ensure_ascii=False)

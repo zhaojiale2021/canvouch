@@ -134,9 +134,21 @@ docker run --rm -p 8000:8000 canvouch
 | `SUM8/XOR-FF` | 字节求和 `& 0xFF` 后再 `XOR 0xFF` | ✅ 已用实际数据验证 |
 | `XOR8/SEED` | 带常量 seed 的逐字节异或 | ✅ 已用实际数据验证 |
 | `SUM8` | 纯加和 `& 0xFF` | ✅ 已验证（更宽字段变体未验证） |
-| `CRC8/AUTOSAR`、`CRC8/H2F`、`CRC16/ARC`、`CRC16/MODBUS`、`CRC32/AUTOSAR`、`CRC32/ETHERNET`、`XOR8` | — | ⚠️ 未用实际数据验证 |
+| `CRC8/AUTOSAR`、`CRC8/H2F`、`CRC16/ARC`、`CRC16/MODBUS`、`CRC32/AUTOSAR`、`CRC32/ETHERNET`、`CRC64/AUTOSAR`、`XOR8` | — | ⚠️ 未用实际数据验证 |
 
 详细说明与“转正”清单：[docs/supported-algorithms.md](../supported-algorithms.md)。
+
+### 参考实现
+
+Profile 布局与已知答案向量对照了以下独立实现；未内嵌其代码，也不包含任何客户数据。
+
+| 项目 | 语言 / 许可 | 用途 |
+| --- | --- | --- |
+| [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) | Python + C，MIT | P01/P02/P04/P05/P06/P07/P11 的参考向量与 protect/check 布局 |
+| [handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) | Rust，MIT OR Apache-2.0 | P08/P22 参考向量与 E2E 状态语义的二次对照 |
+| [isaac-fraser-work/e2e-analyzer](https://github.com/isaac-fraser-work/e2e-analyzer) | Python，MIT | 规划中的无 DBC E2E 参数推断流程参考 |
+| [CedricWangRS/E2ELab](https://github.com/CedricWangRS/E2ELab) | HTML/JS，MIT | 规划的位级 PDU 实验室 UI 参考（其 profile 元数据不作为算法依据） |
+| [turlamai/crc](https://github.com/turlamai/crc) | Racket，MIT | 更广的 CRC 目录 / check 值对照候选 |
 
 ## 🧩 不改代码的扩展方式
 
