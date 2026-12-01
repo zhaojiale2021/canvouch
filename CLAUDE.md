@@ -30,6 +30,7 @@ canvouch presets
 canvouch inspect path/to/file.dbc
 canvouch validate-config examples/example/config.json   # paths/diagnostics, no trace parsing
 canvouch explain -c examples/example/config.json        # resolved algorithm/range/DataID per group
+canvouch infer -t examples/example/trace/example.blf    # no-DBC CRC/counter/DataID inference
 canvouch run -c examples/example/config.json -v
 canvouch run -c examples/example/config.json --show-all          # every verdict
 canvouch run -c examples/example/config.json --fail-on-failure   # CI gate
@@ -79,9 +80,19 @@ consumes `verify/` models only.
   named in a remark column; `get_normalized()` matches ignoring underscores/case.
 - **`crc_checker/trace/`** — python-can reader; `CanFrame` dataclass.
 - **`crc_checker/protect/`** — `CRCVerifier` (stateless, DataID injection,
-  byte-swap) and `RollingCounterVerifier` (stateful per frame-id/signal; PASS,
-  STALE, SKIP, RESET, INVALID). Consecutive failures fold into one verdict with
-  `repeat_count`, while every sample stays in `get_series()`.
+  byte-swap, transmitted length/DataID/nibble checks) and
+  `RollingCounterVerifier` (stateful per frame-id/signal; PASS, STALE, SKIP,
+  RESET, INVALID plus AUTOSAR-style `e2e_status`: Ok / OkSomeLost / Repeated /
+  WrongSequence / CrcError / DataIdError / DataLengthError / Invalid, with
+  configurable `max_delta`). Consecutive failures of the same category fold
+  into one verdict with `repeat_count`, while every sample stays in
+  `get_series()`.
+- **`crc_checker/infer/`** — experimental no-DBC inference behind
+  `canvouch infer`: payload-column classification (static/counter/data),
+  CRC field position/width candidates, a curated variant sweep (8/16/32/64),
+  common protected-range ends, and a pure-Python GF(2) solver for an implicit
+  16-bit DataID. 8-bit CRCs leave the DataID underdetermined and are reported
+  as ambiguous. No numpy/galois dependency.
 - **`crc_checker/config_check.py`** — `canvouch validate-config` diagnostics:
   resolves configured paths, checks workbook sheets/named mappings/output
   directories, never parses a trace.
@@ -148,10 +159,10 @@ See `crc_checker/config.py` (`CONFIG_SCHEMA_DOC`) and
 ## Testing
 
 `tests/` covers CRC known vectors, comment classification, GBK DBC decoding,
-resolver matching, custom patterns, profile/DataID logic, RC folding and trend
-charts, report size limits and summary accounting, CLI exit-code gates, the web
-layer (catalog, version, sample-trace API, run store, API token, upload budget,
-bounded job results), config-schema/loader parity, and the synthetic example end
-to end. The frontend's pure-logic tests run with `cd frontend && npm test`,
+resolver matching, custom patterns, profile/DataID logic, E2E status/field
+checks, no-DBC inference, RC folding and trend charts, report size limits and
+summary accounting, CLI exit-code gates, the web layer (catalog, version,
+sample-trace API, run store, API token, upload budget, bounded job results),
+config-schema/loader parity, and the synthetic example end to end. The frontend's pure-logic tests run with `cd frontend && npm test`,
 component smoke tests with `npm run test:component`, and `npm run lint`
 (eslint + prettier) gates CI alongside pylint.

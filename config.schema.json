@@ -453,6 +453,12 @@
           ],
           "minimum": 0,
           "description": "Largest valid counter value before wrap; null = 2^length - 1."
+        },
+        "max_delta": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Largest accepted counter jump; 1 = strict, >1 reports small gaps as OkSomeLost."
         }
       },
       "patternProperties": {

@@ -50,9 +50,12 @@ canvouch presets
 canvouch inspect examples/example/dbc/network.dbc
 canvouch validate-config examples/example/config.json
 canvouch explain -c examples/example/config.json
+
+# No DBC? Recover CRC position/algorithm (and implicit DataID) from a trace
+canvouch infer -t examples/example/trace/example.blf --min-frames 20
 ```
 
-Expected output: 160 frames, 320 checks, 100 % pass.
+Expected output: 280 frames, 560 checks, 100 % pass.
 
 ```bash
 # Deliberately broken example → failures + RC error trends
@@ -135,6 +138,8 @@ Server environment variables use the `CANVOUCH_` prefix (`CANVOUCH_DATA_DIR`, `C
 | **CI gating** | `--fail-on-failure` / `--min-pass-rate`; the frame cap is never silent |
 | **DataID tables** | `.xlsx`, legacy `.xls` and preprocessed JSON; named column layouts from YAML |
 | **Reproducible results** | CLI and web share one runner (`crc_checker/verify/runner.py`) |
+| **No DBC? Infer it** | `canvouch infer` recovers the CRC field position/algorithm, implicit 16-bit DataID and counter-like bytes from a trace alone |
+| **AUTOSAR-style status** | CRC + counter verdicts carry `Ok` / `OkSomeLost` / `Repeated` / `WrongSequence` / `CrcError` / `DataIdError` / `DataLengthError` in JSON |
 
 ## 🧮 Supported algorithms
 
@@ -232,6 +237,8 @@ main sections:
 | | `range_overrides` / `skip` | Per-message range / unverified signals |
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
 | | `start_byte` / `end_byte` | Range for `custom_range` (`-1` = end of payload) |
+| `rc` | `max_valid` | Max valid counter value before wrap (null = auto) |
+| | `max_delta` | Max accepted counter jump; `1` = strict, `>1` reports small gaps as `OkSomeLost` |
 | `dataid` | `json` / `xlsx` | Preprocessed JSON (fast) or Excel workbook |
 | | `mapping` / `mapping_file` | DataID column layout |
 | | `position` / `byte_order` / `default` | `prepend`/`append`, `lo_hi`/`hi_lo`, fallback DataID |

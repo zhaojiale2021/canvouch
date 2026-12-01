@@ -37,6 +37,10 @@ so a project can mix profiles, and so the DataID position can differ per group
 
 from __future__ import annotations
 
+# CRCRange intentionally mirrors E2EProfile's layout field declarations;
+# the two dataclasses have different immutability/inheritance constraints.
+# pylint: disable=duplicate-code
+
 import re
 from dataclasses import dataclass, field, fields, replace
 
@@ -61,11 +65,17 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
     dataid_mode: str = ""              # "" legacy | both | low (P02) | alt (P01) | nibble (P11)
     dataid_in_crc: bool = True         # False = DataID is an explicit payload field (P04)
     dataid_list_index_byte: int = -1   # P02: DataIDList index = low nibble of this byte
+    # Transmitted header fields, relative to the start of the E2E header.
+    header_crc_offset: int = 0         # CRC field offset inside the header (P04 = 8)
+    length_field: tuple[int, int] | None = None   # (offset, size) of the length field
+    dataid_field: tuple[int, int] | None = None   # (offset, size) of the explicit DataID
+    dataid_nibble_offset: int = -1     # byte whose high nibble carries the DataID nibble
     byte_swap: bool = False            # swap computed CRC bytes before compare
     range_mode: str = ""               # "" = inherit | exclude_crc | custom_range
     range_start: int = 0
     range_end: int = -1                # -1 = end of payload
     counter_max_valid: int | None = None   # max rolling counter value (None = 2^n - 1)
+    max_delta_counter: int | None = None   # max accepted counter jump (None = global)
     # True when counter_max_valid came from crc.profiles, so the width
     # heuristic must not discard an explicit limit on a wider counter.
     _counter_max_explicit: bool = field(default=False, repr=False, compare=False)
@@ -79,7 +89,7 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
         if not self.range_mode:
             return None
         return CRCRange(mode=self.range_mode, start_byte=self.range_start,
-                        end_byte=self.range_end, **self._dataid_layout())
+                        end_byte=self.range_end, **self._range_layout())
 
     def layout_range(self, base: CRCRange | None = None) -> CRCRange:
         """This profile's range, or its DataID layout applied to ``base``.
@@ -89,16 +99,20 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
         explicit = self.to_range()
         if explicit is not None:
             return explicit
-        return replace(base or CRCRange(), **self._dataid_layout())
+        return replace(base or CRCRange(), **self._range_layout())
 
-    def _dataid_layout(self) -> dict:
-        """DataID/layout fields copied onto a CRCRange."""
+    def _range_layout(self) -> dict:
+        """Layout fields copied onto a CRCRange."""
         return {
             "dataid_position": self.dataid_position,
             "dataid_byte_order": self.dataid_byte_order,
             "dataid_mode": self.dataid_mode,
             "dataid_in_crc": self.dataid_in_crc,
             "dataid_list_index_byte": self.dataid_list_index_byte,
+            "header_crc_offset": self.header_crc_offset,
+            "length_field": self.length_field,
+            "dataid_field": self.dataid_field,
+            "dataid_nibble_offset": self.dataid_nibble_offset,
             "crc_byte_swap": self.byte_swap,
         }
 
@@ -109,8 +123,10 @@ _PROFILE_FIELDS = frozenset(
     f.name for f in fields(E2EProfile) if not f.name.startswith("_"))
 
 _INT_PROFILE_FIELDS = frozenset({"crc_width", "range_start", "range_end",
-                                 "dataid_list_index_byte"})
+                                 "dataid_list_index_byte", "header_crc_offset",
+                                 "dataid_nibble_offset"})
 _BOOL_PROFILE_FIELDS = frozenset({"byte_swap", "dataid_in_crc"})
+_FIELD_RANGE_FIELDS = frozenset({"length_field", "dataid_field"})
 _ENUM_PROFILE_FIELDS = {
     "dataid_position": ("append", "prepend"),
     "dataid_byte_order": ("lo_hi", "hi_lo"),
@@ -119,15 +135,16 @@ _ENUM_PROFILE_FIELDS = {
 }
 
 
-def _validate_profile_value(key: str, field_name: str, value) -> None:
+def _validate_profile_value(key: str, field_name: str, value) -> None:  # pylint: disable=too-many-return-statements,too-many-branches
     """Reject a wrongly typed or out-of-domain profile override value."""
     label = f"profile '{key}': '{field_name}'"
     if field_name in _INT_PROFILE_FIELDS:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError(f"{label} must be an integer")
-        if field_name in ("range_start",) and value < 0:
+        if field_name in ("range_start", "header_crc_offset") and value < 0:
             raise ValueError(f"{label} must be >= 0")
-        if field_name in ("range_end", "dataid_list_index_byte") and value < -1:
+        if field_name in ("range_end", "dataid_list_index_byte",
+                          "dataid_nibble_offset") and value < -1:
             raise ValueError(f"{label} must be >= -1")
         if field_name == "crc_width" and value <= 0:
             raise ValueError(f"{label} must be > 0")
@@ -141,6 +158,21 @@ def _validate_profile_value(key: str, field_name: str, value) -> None:
             return
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(f"{label} must be a non-negative integer or null")
+        return
+    if field_name == "max_delta_counter":
+        if value is None:
+            return
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"{label} must be a positive integer or null")
+        return
+    if field_name in _FIELD_RANGE_FIELDS:
+        if value is None:
+            return
+        if (not isinstance(value, (list, tuple)) or len(value) != 2
+                or any(isinstance(v, bool) or not isinstance(v, int) for v in value)):
+            raise ValueError(f"{label} must be null or [offset, size]")
+        if value[0] < 0 or value[1] <= 0:
+            raise ValueError(f"{label} must have offset >= 0 and size > 0")
         return
     if not isinstance(value, str):
         raise ValueError(f"{label} must be a string")
@@ -179,7 +211,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # DATAID_NIBBLE: low byte + zero high byte in the CRC; the high nibble
         # travels in payload byte 1.
         dataid_position="prepend", dataid_mode="nibble", byte_swap=False,
-        counter_max_valid=14,
+        dataid_nibble_offset=1, counter_max_valid=14,
     ),
     "p02": E2EProfile(
         key="p02", name="Profile 2", preset="CRC8/H2F", crc_width=8,
@@ -196,6 +228,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # The DataID is transmitted, so it must not be injected a second time;
         # it is covered by the range like every other payload byte.
         dataid_position="prepend", dataid_in_crc=False, byte_swap=False,
+        header_crc_offset=8, length_field=(0, 2), dataid_field=(4, 4),
         range_mode="custom_range", range_start=0, range_end=-1,
     ),
     "p05": E2EProfile(
@@ -211,6 +244,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # not at byte 0) still covers the bytes before the CRC correctly.
         dataid_position="append", dataid_byte_order="hi_lo",
         dataid_mode="both", byte_swap=False,
+        header_crc_offset=0, length_field=(2, 2),
         range_mode="custom_range", range_start=0, range_end=-1,
     ),
     "p07": E2EProfile(
@@ -218,6 +252,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # Header layout: CRC(8) | length(4) | counter(4) | DataID(4).
         # DataID is transmitted explicitly, like Profile 4.
         dataid_position="prepend", dataid_in_crc=False, byte_swap=False,
+        header_crc_offset=0, length_field=(8, 4), dataid_field=(16, 4),
         range_mode="custom_range", range_start=0, range_end=-1,
     ),
     "p08": E2EProfile(
@@ -225,6 +260,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # Header layout: CRC(4) | length(4) | counter(4) | DataID(4).
         # DataID is explicit; a 32-bit counter carries the sequence.
         dataid_position="prepend", dataid_in_crc=False, byte_swap=False,
+        header_crc_offset=0, length_field=(4, 4), dataid_field=(12, 4),
         range_mode="custom_range", range_start=0, range_end=-1,
     ),
     "p11": E2EProfile(
@@ -241,7 +277,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # high byte; the DataID high nibble travels in payload byte 1 and is
         # covered by the range. Counter is still the low nibble of byte 1.
         dataid_position="prepend", dataid_mode="nibble", byte_swap=False,
-        counter_max_valid=14,
+        dataid_nibble_offset=1, counter_max_valid=14,
     ),
     "p22": E2EProfile(
         key="p22", name="Profile 22", preset="CRC8/H2F", crc_width=8,
@@ -343,6 +379,8 @@ def load_profiles(overrides: dict | None = None) -> dict[str, E2EProfile]:
                 continue
             if field_name not in _PROFILE_FIELDS:
                 raise ValueError(f"profile '{key}': unknown field '{field_name}'")
+            if field_name in _FIELD_RANGE_FIELDS and isinstance(value, list):
+                value = tuple(value)
             updates[field_name] = value
         for field_name, value in updates.items():
             _validate_profile_value(str(key), field_name, value)

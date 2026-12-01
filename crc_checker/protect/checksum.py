@@ -49,6 +49,78 @@ def _counter_nibble(frame: CanFrame, protection: MessageProtection,
     return None
 
 
+def _check_header_fields(frame: CanFrame, protection: MessageProtection,  # pylint: disable=too-many-locals,too-many-branches
+                         crc_range: CRCRange, cs_signal) -> tuple[str, str]:
+    """Check transmitted E2E header fields (length / DataID / DataID nibble).
+
+    Returns ``("Ok", "")`` or ``(status, detail)`` with an AUTOSAR-style status
+    (``DataLengthError`` / ``DataIdError``). Fields are relative to the E2E
+    header, whose start is derived from the CRC field position.
+    """
+    header_start = cs_signal.start_bit // 8 - crc_range.header_crc_offset
+    data = frame.data
+    if header_start < 0 or header_start >= len(data):
+        return "Ok", ""
+
+    if crc_range.length_field is not None:
+        offset, size = crc_range.length_field
+        start = header_start + offset
+        if start + size <= len(data):
+            declared = int.from_bytes(data[start:start + size], "big")
+            if declared != len(data):
+                return ("DataLengthError",
+                        f"DataLengthError: declared length {declared} != "
+                        f"frame length {len(data)}")
+
+    # A DataID filled from dataid.default or a cross-channel fallback is a
+    # weak guess, not an expected transmitted value; do not turn it into a
+    # DataIdError.
+    source = (protection.dataid_source or "").lower()
+    has_expected_dataid = (protection.dataid is not None
+                           and "default" not in source
+                           and "fallback" not in source)
+
+    if has_expected_dataid and crc_range.dataid_field is not None:
+        offset, size = crc_range.dataid_field
+        start = header_start + offset
+        if start + size <= len(data):
+            declared = int.from_bytes(data[start:start + size], "big")
+            expected = protection.dataid
+            if size == 4 and expected <= 0xFFFF:
+                # Profile 4/7/8 transmit a 32-bit DataID, but DataID tables
+                # are 16-bit; compare the low half instead of failing on the
+                # high bytes.
+                declared &= 0xFFFF
+                expected &= 0xFFFF
+                width = 4
+            else:
+                mask = (1 << (size * 8)) - 1
+                declared &= mask
+                expected &= mask
+                width = size * 2
+            if declared != expected:
+                return ("DataIdError",
+                        f"DataIdError: DataID 0x{declared:0{width}X} != "
+                        f"configured 0x{expected:0{width}X}")
+
+    nibble_offset = crc_range.dataid_nibble_offset
+    if nibble_offset < 0 and crc_range.dataid_mode == "nibble":
+        # A crc.profiles override may switch to nibble mode without spelling
+        # out the AUTOSAR byte position (byte 1 of the header).
+        nibble_offset = 1
+    if has_expected_dataid and nibble_offset >= 0:
+        index = header_start + nibble_offset
+        if index < len(data):
+            actual_nibble = data[index] >> 4
+            expected_nibble = (protection.dataid >> 8) & 0x0F
+            if actual_nibble != expected_nibble:
+                return ("DataIdError",
+                        "DataIdError: DataID nibble "
+                        f"0x{actual_nibble:X} != configured "
+                        f"0x{expected_nibble:X}")
+    return "Ok", ""
+
+
 class CRCVerifier(ProtectionAlgorithm):
     """Verifies CRC/Checksum values in CAN frames.
 
@@ -179,11 +251,19 @@ class CRCVerifier(ProtectionAlgorithm):
                 "big")
 
         is_pass = expected_value == actual_value
+        e2e_status = "Ok" if is_pass else "CrcError"
         detail = ""
         if not is_pass:
             detail = (f"CRC mismatch in {protection.frame_name} "
                       f"({protection.pair_suffix}): "
                       f"expected 0x{expected_value:02X}, got 0x{actual_value:02X}")
+        else:
+            field_status, field_detail = _check_header_fields(
+                frame, protection, crc_range, cs_signal)
+            if field_status != "Ok":
+                is_pass = False
+                detail = field_detail
+                e2e_status = field_status
 
         return VerifyVerdict(
             frame_id=frame.arbitration_id,
@@ -201,5 +281,6 @@ class CRCVerifier(ProtectionAlgorithm):
             dataid_name=protection.dataid_name,
             dataid_profile=protection.crc_profile,
             crc_algorithm=params.name,
+            e2e_status=e2e_status,
             channel=frame.channel,
         )
