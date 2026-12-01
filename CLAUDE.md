@@ -31,6 +31,8 @@ canvouch inspect path/to/file.dbc
 canvouch validate-config examples/example/config.json   # paths/diagnostics, no trace parsing
 canvouch explain -c examples/example/config.json        # resolved algorithm/range/DataID per group
 canvouch infer -t examples/example/trace/example.blf    # no-DBC CRC/counter/DataID inference
+canvouch protect -c examples/example/config.json --id 0x100 --data "00 00 00 00 00 00 00 00"
+canvouch recalc -c examples/example/config.json -t examples/example/trace/example.blf -o recalc.blf
 canvouch run -c examples/example/config.json -v
 canvouch run -c examples/example/config.json --show-all          # every verdict
 canvouch run -c examples/example/config.json --fail-on-failure   # CI gate
@@ -80,7 +82,8 @@ consumes `verify/` models only.
   named in a remark column; `get_normalized()` matches ignoring underscores/case.
 - **`crc_checker/trace/`** — python-can reader; `CanFrame` dataclass.
 - **`crc_checker/protect/`** — `CRCVerifier` (stateless, DataID injection,
-  byte-swap, transmitted length/DataID/nibble checks) and
+  byte-swap, transmitted length/DataID/nibble checks), `writer.py`
+  (`expected_checksum`, `protect_payload`, ASC/BLF `rewrite_trace`) and
   `RollingCounterVerifier` (stateful per frame-id/signal; PASS, STALE, SKIP,
   RESET, INVALID plus AUTOSAR-style `e2e_status`: Ok / OkSomeLost / Repeated /
   WrongSequence / CrcError / DataIdError / DataLengthError / Invalid, with
@@ -89,10 +92,12 @@ consumes `verify/` models only.
   `get_series()`.
 - **`crc_checker/infer/`** — experimental no-DBC inference behind
   `canvouch infer`: payload-column classification (static/counter/data),
-  CRC field position/width candidates, a curated variant sweep (8/16/32/64),
-  common protected-range ends, and a pure-Python GF(2) solver for an implicit
-  16-bit DataID. 8-bit CRCs leave the DataID underdetermined and are reported
-  as ambiguous. No numpy/galois dependency.
+  GF(2) linear-consistency candidate ranking, a curated variant sweep
+  (8/16/32/64), common protected-range ends, a pure-Python solver for an
+  implicit 16-bit DataID, 16-byte DataIDList recovery, and CAN-ID→DataID
+  rules. 8-bit CRCs leave the DataID underdetermined and are reported as
+  ambiguous. No numpy/galois dependency. `crc/steps.py` provides the
+  per-byte CRC register trace used by the web E2E lab.
 - **`crc_checker/config_check.py`** — `canvouch validate-config` diagnostics:
   resolves configured paths, checks workbook sheets/named mappings/output
   directories, never parses a trace.
@@ -110,7 +115,12 @@ consumes `verify/` models only.
   frames/samples, never folded verdicts.
 - **`cli/`** — `main.py` owns command wiring and argument parsing; `output.py`
   owns the table/JSON/HTML rendering (aggregated default, `--show-all` raw
-  view, split-part notices).
+  view, split-part notices); `infer.py` / `protect.py` own the no-DBC
+  inference and protect/recalc commands.
+- **`webapp/lab.py`** — backend for the web E2E lab: builds a one-frame
+  protection group from a built-in profile, writes/verifies the checksum and
+  returns the layout + per-byte CRC steps. The Vue page
+  (`frontend/src/components/E2eLab.vue`) is presentation only.
 
 ### Web version
 

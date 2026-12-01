@@ -42,6 +42,9 @@ from webapp.paths import FRONTEND_DIST, data_dir
 from webapp.catalog import Project, get_project, scan_projects
 from webapp.schemas import (
     CancelResponse,
+    E2ELabRequest,
+    E2ELabResult,
+    E2EProfilesResponse,
     JobAccepted,
     JobState,
     LimitsResponse,
@@ -49,6 +52,7 @@ from webapp.schemas import (
     ProjectsResponse,
     VersionResponse,
 )
+from webapp.lab import LabError, profile_entries, run_lab
 from webapp.service import (JobRegistry, RunStore, RunError, run_project)
 from webapp.version import deployment_version
 
@@ -450,6 +454,19 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
                 "note": note,
             })
         return {"presets": presets}
+
+    @api.get("/api/e2e-profiles", response_model=E2EProfilesResponse)
+    def e2e_profiles() -> dict:
+        """Built-in E2E profiles for the web E2E lab."""
+        return {"profiles": profile_entries()}
+
+    @api.post("/api/e2e-lab", response_model=E2ELabResult)
+    def e2e_lab(request: E2ELabRequest) -> dict:
+        """Protect or verify one pasted PDU with a built-in profile."""
+        try:
+            return run_lab(request)
+        except LabError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     async def _save_upload(file: UploadFile, run_id: str,
                            subdir: str = "",

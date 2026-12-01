@@ -53,6 +53,10 @@ canvouch explain -c examples/example/config.json
 
 # No DBC? Recover CRC position/algorithm (and implicit DataID) from a trace
 canvouch infer -t examples/example/trace/example.blf --min-frames 20
+
+# Recompute every checksum in a trace (ASC/BLF), or protect one payload
+canvouch recalc -c examples/example/config.json -t examples/example/trace/example.blf -o recalc.blf
+canvouch protect -c examples/example/config.json --id 0x100 --data "00 00 00 00 00 00 00 00"
 ```
 
 Expected output: 280 frames, 560 checks, 100 % pass.
@@ -140,6 +144,8 @@ Server environment variables use the `CANVOUCH_` prefix (`CANVOUCH_DATA_DIR`, `C
 | **Reproducible results** | CLI and web share one runner (`crc_checker/verify/runner.py`) |
 | **No DBC? Infer it** | `canvouch infer` recovers the CRC field position/algorithm, implicit 16-bit DataID and counter-like bytes from a trace alone |
 | **AUTOSAR-style status** | CRC + counter verdicts carry `Ok` / `OkSomeLost` / `Repeated` / `WrongSequence` / `CrcError` / `DataIdError` / `DataLengthError` in JSON |
+| **Protect / recalc** | `canvouch protect` computes a checksum for one payload; `canvouch recalc` rewrites every protected frame in an ASC/BLF trace, including in place |
+| **Web E2E lab** | Profile gallery, editable byte grid, protect/verify and step-by-step CRC register view, all backed by the same Python engine |
 
 ## 🧮 Supported algorithms
 

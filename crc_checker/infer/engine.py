@@ -41,6 +41,13 @@ class CrcCandidate:  # pylint: disable=too-many-instance-attributes
     dataid_position: str = ""    # "append" | "prepend"
     dataid_byte_order: str = ""  # "little" (lo_hi) | "big" (hi_lo)
     dataid_ambiguous: bool = False
+    # Profile 2/22 style: a 16-byte DataIDList selected by a counter nibble.
+    dataid_list: bytes | None = None
+    dataid_index_byte: int | None = None
+    dataid_index_mode: str = ""  # "low_nibble" | "byte"
+    dataid_list_ambiguous: bool = False
+    linear_consistency: float = 0.0
+    reason: str = ""
 
 
 @dataclass
@@ -54,6 +61,14 @@ class IdInference:  # pylint: disable=too-many-instance-attributes
     counters: list[CounterByte] = field(default_factory=list)
     crc: CrcCandidate | None = None
     candidates_tried: int = 0
+
+
+@dataclass(frozen=True)
+class DataIdRule:
+    """A relationship between CAN ID and the inferred implicit DataID."""
+    description: str
+    matched: int
+    total: int
 
 
 @dataclass(frozen=True)
@@ -129,6 +144,71 @@ def _engine(params: CRCParams) -> CRCEngine:
 def _matches(matched: int, total: int) -> bool:
     """Allow a small number of genuinely corrupt frames (2%, at least one)."""
     return matched >= total - max(1, int(total * 0.02))
+
+
+def _column_vector(diffs: list[int], bit: int) -> int:
+    """Bit column ``bit`` of the frame-difference rows, packed into an int."""
+    value = 0
+    for row, diff in enumerate(diffs):
+        if (diff >> bit) & 1:
+            value |= 1 << row
+    return value
+
+
+def _gf2_basis(columns: list[int]) -> dict[int, int]:
+    basis: dict[int, int] = {}
+    for column in columns:
+        while column:
+            pivot = column.bit_length() - 1
+            if pivot in basis:
+                column ^= basis[pivot]
+            else:
+                basis[pivot] = column
+                break
+    return basis
+
+
+def _in_span(column: int, basis: dict[int, int]) -> bool:
+    while column:
+        pivot = column.bit_length() - 1
+        if pivot in basis:
+            column ^= basis[pivot]
+        else:
+            return False
+    return True
+
+
+def _linear_consistency(payloads: list[bytes], offset: int, size: int,
+                        rows: int = 60) -> float:
+    """GF(2) score: are the candidate field bits in the data-difference span?
+
+    CRC is affine: for any two frames, ``crc(a) XOR crc(b)`` is a linear
+    function of the payload bit differences. Build a basis from the data bit
+    columns (candidate field excluded) and test the field bit columns against
+    it. A real CRC field scores 1.0; a counter or unrelated byte usually does
+    not.
+    """
+    sample = payloads[:min(len(payloads), rows + 1)]
+    if len(sample) < 3:
+        return 0.0
+    base = int.from_bytes(sample[0], "little")
+    diffs = [int.from_bytes(payload, "little") ^ base for payload in sample[1:]]
+    if not any(diffs):
+        return 0.0
+    field_start = offset * 8
+    field_end = (offset + size) * 8
+    data_columns = [
+        _column_vector(diffs, bit)
+        for bit in range(len(payloads[0]) * 8)
+        if not field_start <= bit < field_end
+    ]
+    basis = _gf2_basis([column for column in data_columns if column])
+    hits = 0
+    for bit in range(field_start, field_end):
+        column = _column_vector(diffs, bit)
+        if column == 0 or _in_span(column, basis):
+            hits += 1
+    return hits / (field_end - field_start)
 
 
 def _byte_stats(payloads: list[bytes]) -> list[ByteStats]:
@@ -250,8 +330,80 @@ def _verify_dataid(engine: CRCEngine, payloads: list[bytes], offset: int,  # pyl
     return matched
 
 
-def _field_candidates(stats: list[ByteStats], width: int) -> list[int]:
-    """Offsets where a ``width``-bit field could live, best first."""
+def _crc_with_byte(engine: CRCEngine, payload: bytes, offset: int, size: int,  # pylint: disable=too-many-arguments,too-many-positional-arguments
+                  value: int, position: str, end: int) -> int:
+    data = _crc_data(payload, offset, size, end)
+    chunk = bytes([value])
+    if position == "prepend":
+        data = chunk + data
+    else:
+        data = data + chunk
+    return engine.compute(data)
+
+
+def _dataid_list_index(payload: bytes, index_byte: int, mode: str) -> int | None:
+    if index_byte < 0 or index_byte >= len(payload):
+        return None
+    if mode == "low_nibble":
+        return payload[index_byte] & 0x0F
+    return payload[index_byte]
+
+
+def _solve_dataid_list(engine: CRCEngine, payloads: list[bytes], offset: int,  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+                       width: int, position: str, order: str, end: int,
+                       index_byte: int, mode: str,
+                       ) -> tuple[bytes | None, bool]:
+    """Recover a 16-byte DataIDList selected by a counter nibble."""
+    size = width // 8
+    grouped: dict[int, list[bytes]] = defaultdict(list)
+    for payload in payloads:
+        index = _dataid_list_index(payload, index_byte, mode)
+        if index is None:
+            return None, False
+        grouped[index].append(payload)
+    values = [0] * 16
+    observed: list[int] = []
+    ambiguous = mode == "low_nibble" and len(grouped) < 16
+    for index, frames in grouped.items():
+        if index >= 16:
+            return None, False
+        matches = []
+        for candidate in range(256):
+            if all(
+                _crc_with_byte(engine, payload, offset, size, candidate,
+                               position, end) ==
+                int.from_bytes(payload[offset:offset + size], order)
+                for payload in frames
+            ):
+                matches.append(candidate)
+        if not matches:
+            return None, False
+        if len(matches) > 1:
+            ambiguous = True
+        values[index] = matches[0]
+        observed.append(matches[0])
+    if len(set(observed)) <= 1:
+        # A constant "list" is just an implicit constant DataID; let pass 2
+        # report that (with its ambiguity flag) instead of a misleading list.
+        return None, False
+    dataid_list = bytes(values)
+    for payload in payloads:
+        index = _dataid_list_index(payload, index_byte, mode)
+        expected = _crc_with_byte(
+            engine, payload, offset, size, dataid_list[index], position, end)
+        actual = int.from_bytes(payload[offset:offset + size], order)
+        if expected != actual:
+            return None, False
+    return dataid_list, ambiguous
+
+
+def _field_candidates(stats: list[ByteStats], width: int,
+                      payloads: list[bytes] | None = None) -> list[int]:
+    """Offsets where a ``width``-bit field could live, best first.
+
+    With payloads, candidates are re-ranked by the GF(2) linear-consistency
+    score (CRC bits must lie in the span of the data bit differences).
+    """
     size = width // 8
     scored = []
     for offset in range(0, len(stats) - size + 1):
@@ -262,7 +414,14 @@ def _field_candidates(stats: list[ByteStats], width: int) -> list[int]:
         distinct = sum(column.distinct for column in window)
         scored.append((counter_bytes, -distinct, offset))
     scored.sort()
-    return [offset for _counters, _distinct, offset in scored[:6]]
+    shortlist = [offset for _counters, _distinct, offset in scored[:12]]
+    if payloads:
+        rank = {offset: (counters, -distinct)
+                for counters, distinct, offset in scored}
+        shortlist.sort(key=lambda offset: (
+            -_linear_consistency(payloads, offset, size),
+            rank[offset], offset))
+    return shortlist[:6]
 
 
 def _range_ends(length: int) -> list[int]:
@@ -279,7 +438,25 @@ def _range_ends(length: int) -> list[int]:
     return ends
 
 
-def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable=too-many-locals,too-many-branches
+def _candidate_reason(width: int, offset: int, end: int, matched: int,  # pylint: disable=too-many-arguments,too-many-positional-arguments
+                      total: int, linear: float, dataid: int | None = None,
+                      dataid_ambiguous: bool = False,
+                      dataid_list: bytes | None = None,
+                      index_byte: int | None = None,
+                      index_mode: str = "") -> str:
+    parts = [f"{width}-bit CRC at byte {offset}",
+             f"range 0..{end}", f"{matched}/{total} frames"]
+    if linear:
+        parts.append(f"linear consistency {linear:.0%}")
+    if dataid is not None:
+        parts.append(f"DataID 0x{dataid:04X}"
+                     + (" (ambiguous)" if dataid_ambiguous else ""))
+    if dataid_list is not None:
+        parts.append(f"DataIDList indexed by byte {index_byte} {index_mode}")
+    return "; ".join(parts)
+
+
+def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable=too-many-locals,too-many-branches,too-many-arguments,too-many-positional-arguments,too-many-statements
                sample_size: int = 200) -> tuple[CrcCandidate | None, int]:
     # pylint: disable=too-many-nested-blocks
     sample = payloads[:min(len(payloads), sample_size)]
@@ -293,7 +470,8 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
         if size > len(payloads[0]):
             continue
         orders = ("big",) if width == 8 else ("big", "little")
-        for offset in _field_candidates(stats, width):
+        for offset in _field_candidates(stats, width, payloads):
+            linear = _linear_consistency(payloads, offset, size)
             for params in variants:
                 if params.width != width:
                     continue
@@ -311,7 +489,11 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
                             return CrcCandidate(
                                 offset=offset, width=width, preset=params.name,
                                 byte_order=order, matched=matched,
-                                total=len(payloads), range_end=end), tried
+                                total=len(payloads), range_end=end,
+                                linear_consistency=linear,
+                                reason=_candidate_reason(
+                                    width, offset, end, matched,
+                                    len(payloads), linear)), tried
 
     # Pass 2: implicit 16-bit DataID. An 8-bit CRC cannot identify all 16
     # DataID bits (rank <= 8), so keep the first ambiguous fit while looking
@@ -321,7 +503,8 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
         size = width // 8
         if size > len(payloads[0]):
             continue
-        for offset in _field_candidates(stats, width):
+        for offset in _field_candidates(stats, width, payloads):
+            linear = _linear_consistency(payloads, offset, size)
             for params in variants:
                 if params.width != width:
                     continue
@@ -361,11 +544,63 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
                                 range_end=end, dataid=dataid,
                                 dataid_position=position,
                                 dataid_byte_order=order,
-                                dataid_ambiguous=rank < 16)
+                                dataid_ambiguous=rank < 16,
+                                linear_consistency=linear,
+                                reason=_candidate_reason(
+                                    width, offset, end, matched,
+                                    len(payloads), linear, dataid,
+                                    rank < 16))
                             if rank >= 16:
                                 return candidate, tried
                             if ambiguous is None:
                                 ambiguous = candidate
+
+    # Pass 3: 16-byte DataIDList selected by a counter nibble (P02/P22).
+    list_ambiguous: CrcCandidate | None = None
+    for width in (8, 16, 32, 64):
+        size = width // 8
+        if size > len(payloads[0]):
+            continue
+        for offset in _field_candidates(stats, width, payloads):
+            linear = _linear_consistency(payloads, offset, size)
+            index_bytes = [offset + size]
+            index_bytes += [column.offset for column in stats if column.counter]
+            for index_byte in dict.fromkeys(index_bytes):
+                if not 0 <= index_byte < len(payloads[0]):
+                    continue
+                for params in variants:
+                    if params.width != width:
+                        continue
+                    engine = _engine(params)
+                    for end in _range_ends(len(payloads[0])):
+                        for position in ("append", "prepend"):
+                            tried += 1
+                            dataid_list, list_amb = _solve_dataid_list(
+                                engine, payloads, offset, width, position,
+                                "little", end, index_byte, "low_nibble")
+                            if dataid_list is None:
+                                continue
+                            candidate = CrcCandidate(
+                                offset=offset, width=width,
+                                preset=params.name, byte_order="little",
+                                matched=len(payloads), total=len(payloads),
+                                range_end=end, dataid_list=dataid_list,
+                                dataid_index_byte=index_byte,
+                                dataid_index_mode="low_nibble",
+                                dataid_list_ambiguous=list_amb,
+                                linear_consistency=linear,
+                                reason=_candidate_reason(
+                                    width, offset, end, len(payloads),
+                                    len(payloads), linear,
+                                    dataid_list=dataid_list,
+                                    index_byte=index_byte,
+                                    index_mode="low_nibble"))
+                            if not list_amb:
+                                return candidate, tried
+                            if list_ambiguous is None:
+                                list_ambiguous = candidate
+    if list_ambiguous is not None:
+        return list_ambiguous, tried
     return ambiguous, tried
 
 
@@ -420,3 +655,42 @@ def load_payloads(trace_paths: Iterable[str], *, max_frames: int = 2000,  # pyli
 
     results.sort(key=lambda item: (item.frames, item.frame_id), reverse=True)
     return results
+
+
+def infer_dataid_rules(results: list[IdInference]) -> list[DataIdRule]:
+    """Derive simple CAN-ID→DataID rules from unambiguous constant DataIDs."""
+    pairs = [(result.frame_id, result.crc.dataid)
+             for result in results
+             if result.crc is not None and result.crc.dataid is not None
+             and not result.crc.dataid_ambiguous]
+    if len(pairs) < 2:
+        return []
+
+    x0, y0 = pairs[0]
+    rules: list[DataIdRule] = []
+
+    def add(description: str, func) -> None:
+        hits = sum(1 for can_id, dataid in pairs
+                   if (func(can_id) & 0xFFFF) == dataid)
+        if hits >= 2:
+            rules.append(DataIdRule(description, hits, len(pairs)))
+
+    add(f"DataID = (CAN ID + 0x{(y0 - x0) & 0xFFFF:04X}) & 0xFFFF",
+        lambda can_id: can_id + ((y0 - x0) & 0xFFFF))
+    add(f"DataID = (CAN ID - 0x{(x0 - y0) & 0xFFFF:04X}) & 0xFFFF",
+        lambda can_id: can_id - ((x0 - y0) & 0xFFFF))
+    add(f"DataID = CAN ID XOR 0x{x0 ^ y0:04X}",
+        lambda can_id: can_id ^ (x0 ^ y0))
+    add("DataID = CAN ID & 0xFFFF", lambda can_id: can_id)
+    add("DataID = CAN ID low byte", lambda can_id: can_id & 0xFF)
+    add("DataID = CAN ID high byte", lambda can_id: (can_id >> 8) & 0xFF)
+    add("DataID = byte-swapped CAN ID",
+        lambda can_id: ((can_id & 0xFF) << 8) | ((can_id >> 8) & 0xFF))
+    for shift in (1, 2, 4, 8):
+        add(f"DataID = (CAN ID << {shift}) & 0xFFFF",
+            lambda can_id, shift=shift: (can_id << shift) & 0xFFFF)
+        add(f"DataID = CAN ID >> {shift}",
+            lambda can_id, shift=shift: (can_id >> shift) & 0xFFFF)
+
+    rules.sort(key=lambda rule: rule.matched, reverse=True)
+    return rules[:3]

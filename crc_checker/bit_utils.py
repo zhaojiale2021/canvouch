@@ -165,3 +165,51 @@ def _zero_motorola(data: bytearray, can_start_bit: int, length: int):
     if remaining > 0 and byte_idx < len(data):
         mask = ((1 << remaining) - 1) << (8 - remaining)
         data[byte_idx] &= ~mask
+
+
+def set_signal_bits(data: bytearray, start_bit: int, length: int,
+                    value: int, byte_order: str = "little_endian") -> None:
+    """Write ``value`` into a CAN payload using canmatrix start-bit semantics.
+
+    The inverse of :func:`extract_signal_bits`; used by the trace writer and
+    the single-frame protect helper.
+    """
+    value &= (1 << length) - 1
+    if byte_order == "big_endian":
+        _set_motorola(data, start_bit, length, value)
+    else:
+        _set_intel(data, start_bit, length, value)
+
+
+def _set_intel(data: bytearray, start_bit: int, length: int, value: int) -> None:
+    for i in range(length):
+        bit_pos = start_bit + i
+        byte_idx = bit_pos // 8
+        bit_idx = bit_pos % 8
+        if byte_idx >= len(data):
+            return
+        mask = 1 << bit_idx
+        if (value >> i) & 1:
+            data[byte_idx] |= mask
+        else:
+            data[byte_idx] &= ~mask
+
+
+def _set_motorola(data: bytearray, can_start_bit: int, length: int,
+                  value: int) -> None:
+    physical_msb_byte = can_start_bit // 8
+    physical_msb_bit = 7 - (can_start_bit % 8)
+    byte_idx = physical_msb_byte
+    bit_pos = physical_msb_bit
+    for shift in range(length - 1, -1, -1):
+        if byte_idx >= len(data):
+            return
+        mask = 1 << bit_pos
+        if (value >> shift) & 1:
+            data[byte_idx] |= mask
+        else:
+            data[byte_idx] &= ~mask
+        bit_pos -= 1
+        if bit_pos < 0:
+            bit_pos = 7
+            byte_idx += 1

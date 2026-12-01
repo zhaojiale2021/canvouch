@@ -78,6 +78,8 @@ npm run build              # 构建到 frontend/dist,提交 dist 后部署机 gi
 |------|------|------|
 | GET | `/api/projects` | 项目列表（服务端扫描项目目录） |
 | GET | `/api/presets` | 内置算法列表及验证状态 |
+| GET | `/api/e2e-profiles` | 内置 E2E Profile 列表（Web E2E 实验室） |
+| POST | `/api/e2e-lab` | 对单帧 PDU 做 protect / verify，返回字段布局与 CRC 步骤 |
 | GET | `/api/limits` | 上传上限与默认值（页面从这里取,不硬编码） |
 | POST | `/api/verify` | multipart 上传 trace 并创建项目校验任务 |
 | POST | `/api/verify-sample` | 创建示例 trace 校验任务（只传项目 id + 文件名） |
@@ -89,6 +91,29 @@ npm run build              # 构建到 frontend/dist,提交 dist 后部署机 gi
 
 项目模式下列表里的示例 trace 可直接点选校验（`POST /api/verify-sample`），
 服务端会校验 `trace_name` 必须在该项目 `sample_traces` 列表里，浏览器仍不传路径。
+
+### `POST /api/e2e-lab`
+
+对单帧十六进制 PDU 做保护或校验，全部使用与 CLI 相同的 Python 引擎：
+
+```json
+{
+  "profile": "p04",
+  "data": "00 10 00 00 0A 0B 0C 0D 00 00 00 00 00 00 00 00",
+  "action": "protect",
+  "dataid": 263453709,
+  "crc_offset": 8
+}
+```
+
+- `profile`：`GET /api/e2e-profiles` 里的 key；`data` 最多 64 字节。
+- `action`：`protect` 返回写入 checksum 后的 `output_hex`；`verify` 返回
+  `passed` / `e2e_status` / `detail`。
+- `dataid`：隐式 DataID（P01/P05/P06/P11）；`dataid_list`：P02/P22 的
+  16 字节列表（省略会返回 400）。
+- `crc_offset` 默认取 Profile 的 CRC 偏移（P04 = 8，其余 = 0）。
+- 响应还包含 `layout`（CRC/length/DataID/nibble 字节位置）和 `steps`
+  （逐字节 CRC 寄存器值），供页面绘制位级 PDU 与逐步计算。
 
 ### `GET /api/projects`
 

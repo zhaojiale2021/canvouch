@@ -122,20 +122,20 @@ Candidate improvements borrowed conceptually from the five reference projects
 reviewed during the E2E profile work. None of these are commitments; they are
 ranked roughly by value to the current verifier workflow.
 
-| Source | Idea | Why it is not in yet |
+| Source | Idea | Status |
 | --- | --- | --- |
-| zariiii9003/autosar-e2e | `protect`/`check` API for P01/P11 including DataID_NIBBLE high-nibble validation, counter limits and length checks | CanVouch verifies CRC over captured traces; frame generation/protect mode is a separate workflow |
-| zariiii9003/autosar-e2e | Rewrite the expected CRC into a trace (fault-injection / replay fixture generation) | Needs safe in-place ASC/BLF rewriting and a CLI/Web UX |
-| handohun/autosar-e2e | Full E2E status model (`OkSomeLost`, `Repeated`, `WrongSequence`, `DataIdError`, `DataLengthError`, `SourceIdError`, `MessageTypeError`) and configurable `max_delta_counter` | Current RC verdicts (PASS/STALE/SKIP/RESET/INVALID) drive report folding; changing them is a report-compatibility change |
-| handohun/autosar-e2e | P04M/P07M metadata variants and Profile 11 `forward()` | Not requested by current projects; P04/P07 cover the common layouts |
-| isaac-fraser-work/e2e-analyzer | No-DBC E2E inference (`canvouch infer`): GF(2) null-space CRC-position detection, CRC-variant sweep, DataID search, CAN-ID→DataID heuristics | Large feature; needs an optional numpy/galois extra and a separate confidence UI |
-| isaac-fraser-work/e2e-analyzer | Cyclic-vs-sporadic frame classification (coefficient of variation of inter-arrival times) | Useful input for inference and for coverage diagnostics |
-| isaac-fraser-work/e2e-analyzer | Trace utilities: isolate IDs, recalc CRC in place, generate C header, generate CRC LUT, signal/voltage plots | Adjacent tools, not part of the verify path |
-| CedricWangRS/E2ELab | Web "E2E lab": profile gallery, bit-level PDU designer, step-by-step CRC visualization, counter/loss simulator, paste-hex PDU verifier | UI-only idea; must be backed by our Python engine because E2ELab's profile metadata is incorrect |
-| CedricWangRS/E2ELab | Offline/PWA packaging of the static web UI | The web app currently assumes a local server |
-| turlamai/crc | Generic CRC widths 1–64 and incremental/resumable/streaming CRC APIs | Current presets cover 8/16/32/64; sub-byte widths are rare in CAN E2E |
-| turlamai/crc | Slicing-by-8 kernel for reflected 32-bit CRCs | Cached per-parameter engines are already fast enough; measure before optimizing |
-| turlamai/crc | Full catalogue check-value regression matrix | Existing known-answer tests cover the shipped presets |
+| zariiii9003/autosar-e2e | `protect`/`check` API for P01/P11 including DataID_NIBBLE high-nibble validation, counter limits and length checks | ✅ `canvouch protect`; header-field checks cover length/DataID/nibble |
+| zariiii9003/autosar-e2e | Rewrite the expected CRC into a trace (fault-injection / replay fixture generation) | ✅ `canvouch recalc` for ASC/BLF, including in-place rewrites |
+| handohun/autosar-e2e | Full E2E status model (`OkSomeLost`, `Repeated`, `WrongSequence`, `DataIdError`, `DataLengthError`, `SourceIdError`, `MessageTypeError`) and configurable `max_delta_counter` | ✅ core statuses + `rc.max_delta`; ◻ `SourceIdError`/`MessageTypeError` (P11 FORWARD) |
+| handohun/autosar-e2e | P04M/P07M metadata variants and Profile 11 `forward()` | ◻ not requested by current projects; P04/P07 cover the common layouts |
+| isaac-fraser-work/e2e-analyzer | No-DBC E2E inference (`canvouch infer`): GF(2) topology, CRC-variant sweep, DataID search, CAN-ID→DataID heuristics | ✅ linear-consistency ranking, variant/range sweep, constant DataID, DataIDList and ID→DataID rules; ◻ full null-space/Mahalanobis ranking + confidence UI |
+| isaac-fraser-work/e2e-analyzer | Cyclic-vs-sporadic frame classification (coefficient of variation of inter-arrival times) | ◻ useful input for inference and coverage diagnostics |
+| isaac-fraser-work/e2e-analyzer | Trace utilities: isolate IDs, recalc CRC in place, generate C header, generate CRC LUT, signal/voltage plots | ✅ recalc CRC; ◻ isolate IDs, C header, LUT, signal/voltage plots |
+| CedricWangRS/E2ELab | Web "E2E lab": profile gallery, bit-level PDU designer, step-by-step CRC visualization, counter/loss simulator, paste-hex PDU verifier | ✅ profile gallery, editable byte grid, protect/verify, CRC steps; ◻ counter/loss simulator |
+| CedricWangRS/E2ELab | Offline/PWA packaging of the static web UI | ◻ the web app currently assumes a local server |
+| turlamai/crc | Generic CRC widths 1–64 and incremental/resumable/streaming CRC APIs | ◻ current presets cover 8/16/32/64; sub-byte widths are rare in CAN E2E |
+| turlamai/crc | Slicing-by-8 kernel for reflected 32-bit CRCs | ◻ cached per-parameter engines are already fast enough; measure before optimizing |
+| turlamai/crc | Full catalogue check-value regression matrix | ◻ existing known-answer tests cover the shipped presets |
 
 ## Feature map
 
@@ -145,10 +145,13 @@ ranked roughly by value to the current verifier workflow.
 | Comment classification | ✅ | width diagnostics | | |
 | E2E status model (Ok/OkSomeLost/Repeated/WrongSequence/DataIdError/DataLengthError) | ✅ | | | |
 | Algorithm discovery (`canvouch infer`, experimental) | ✅ | | | |
+| Advanced infer (DataIDList, ID→DataID rules, GF(2) ranking) | ✅ | | | |
+| Protect / recalc trace (`canvouch protect`, `canvouch recalc`) | ✅ | | | |
+| Web E2E lab (PDU grid, protect/verify, CRC steps) | ✅ | | | |
 | Resolved-config explain | | ✅ | | |
 | Config validation | | ✅ | | |
 | CLI result aggregation | | ✅ | | |
-| RC gap tolerance / resync | | | ◻ | |
+| RC gap tolerance / resync | | | ✅ | |
 | Coverage diagnostics | partial | | ◻ | |
 | JSON output | ✅ | docs | | |
 | JUnit / SARIF / baseline | | | ◻ | |

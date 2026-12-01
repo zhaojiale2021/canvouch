@@ -98,3 +98,74 @@ class VersionResponse(BaseModel):
     checkout: VersionInfo
     checkout_changed: Optional[bool] = None
     started_at: str
+
+
+class E2EProfileOut(BaseModel):
+    """One built-in E2E profile as shown in the web E2E lab."""
+    key: str
+    name: str
+    crc_width: int
+    preset: str
+    dataid_position: str
+    dataid_mode: str
+    byte_swap: bool
+    range_mode: str
+    range_start: int
+    range_end: int
+    header_crc_offset: int
+    length_field: Optional[list[int]] = None
+    dataid_field: Optional[list[int]] = None
+    dataid_nibble_offset: int
+    counter_max_valid: Optional[int] = None
+
+
+class E2EProfilesResponse(BaseModel):
+    """Profile list for the E2E lab picker."""
+    profiles: list[E2EProfileOut]
+
+
+class E2ELabRequest(BaseModel):
+    """Protect/verify one frame in the web E2E lab."""
+    profile: str
+    data: str
+    action: str = "protect"
+    dataid: Optional[int] = None
+    dataid_list: Optional[list[int]] = None
+    crc_offset: Optional[int] = None
+
+
+class E2ELabGroup(BaseModel):
+    """One checksum written/expected by the E2E lab."""
+    signal: str
+    algorithm: str
+    value: int
+    hex: str
+    dataid: Optional[int] = None
+
+
+class E2ELabStep(BaseModel):
+    """One CRC register step for the E2E lab visualization."""
+    phase: str
+    label: str
+    crc: int
+    index: Optional[int] = None
+    byte: Optional[int] = None
+
+
+class E2ELabResult(BaseModel):
+    """Protect/verify result returned to the E2E lab page."""
+    profile: str
+    action: str
+    input_hex: str
+    output_hex: str
+    crc_offset: int
+    byte_order: str
+    crc_width: int
+    groups: list[E2ELabGroup]
+    steps: list[E2ELabStep]
+    passed: Optional[bool] = None
+    e2e_status: str = ""
+    detail: str = ""
+    expected: Optional[int] = None
+    actual: Optional[int] = None
+    layout: dict[str, Any] = Field(default_factory=dict)

@@ -10,8 +10,18 @@ import pytest
 from click.testing import CliRunner
 
 from cli.main import cli
-from crc_checker.infer import load_payloads
-from crc_checker.infer.engine import _byte_stats, _infer_crc, _range_ends
+from crc_checker.infer import (
+    CrcCandidate,
+    IdInference,
+    infer_dataid_rules,
+    load_payloads,
+)
+from crc_checker.infer.engine import (
+    _byte_stats,
+    _infer_crc,
+    _linear_consistency,
+    _range_ends,
+)
 from crc_checker.trace.reader import TraceReader
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "example"
@@ -115,3 +125,51 @@ def test_max_ids_bounds_the_result_set():
     """--max-ids limits the analysis before the sweep runs."""
     results = load_payloads([str(TRACE)], max_ids=2, min_frames=10)
     assert len(results) == 2
+
+
+def test_infer_p22_dataid_list():
+    """P22's per-counter DataIDList is recovered."""
+    result = _infer(0x700)
+    assert result.crc is not None
+    assert result.crc.dataid_list == bytes(range(1, 17))
+    assert result.crc.dataid_index_byte == 1
+    assert result.crc.dataid_index_mode == "low_nibble"
+    assert not result.crc.dataid_list_ambiguous
+
+
+def test_infer_constant_dataid_is_not_a_list():
+    """A constant DataID is reported as DataID, not a constant DataIDList."""
+    result = _infer(0x100)
+    assert result.crc is not None
+    assert result.crc.dataid is not None
+    assert result.crc.dataid_list is None
+
+
+def test_linear_consistency_scores_real_crc():
+    """A CRC field is linearly consistent with the data bits."""
+    payloads = []
+    with TraceReader(str(TRACE)) as reader:
+        for frame in reader.frames():
+            if frame.arbitration_id == 0x500:
+                payloads.append(bytes(frame.data))
+    assert _linear_consistency(payloads, 0, 8) == 1.0
+
+
+def test_infer_dataid_rules():
+    """CAN-ID→DataID arithmetic rules are derived from solved IDs."""
+    def result(frame_id, dataid):
+        return IdInference(
+            frame_id=frame_id, channel=0, is_extended=False, length=8,
+            frames=20,
+            crc=CrcCandidate(
+                offset=0, width=16, preset="CRC16/CCITT",
+                byte_order="big", matched=20, total=20, range_end=8,
+                dataid=dataid))
+
+    rules = infer_dataid_rules([
+        result(0x100, 0x1234),
+        result(0x200, 0x1334),
+    ])
+    assert rules
+    assert rules[0].matched == 2
+    assert "0x1134" in rules[0].description

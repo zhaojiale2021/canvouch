@@ -307,6 +307,8 @@
         </template>
         <ResultPanel :result="result" />
       </el-card>
+
+      <E2eLab class="block" />
     </main>
   </div>
 </template>
@@ -316,6 +318,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import VersionPanel from './components/VersionPanel.vue'
 import ResultPanel from './components/ResultPanel.vue'
+import E2eLab from './components/E2eLab.vue'
 import ManualOptionsForm from './components/ManualOptionsForm.vue'
 import ProjectSelector from './components/ProjectSelector.vue'
 import {
