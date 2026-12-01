@@ -58,7 +58,7 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
     crc_width: int = 16             # CRC signal width in bits (profile selection)
     dataid_position: str = "append"    # "append" (P05/P06) | "prepend" (P01/P11)
     dataid_byte_order: str = "lo_hi"   # "lo_hi" | "hi_lo"
-    dataid_mode: str = ""              # "" legacy | both | low (P02) | nibble (P11)
+    dataid_mode: str = ""              # "" legacy | both | low (P02) | alt (P01) | nibble (P11)
     dataid_in_crc: bool = True         # False = DataID is an explicit payload field (P04)
     dataid_list_index_byte: int = -1   # P02: DataIDList index = low nibble of this byte
     byte_swap: bool = False            # swap computed CRC bytes before compare
@@ -78,7 +78,22 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
         """Explicit CRC range for this profile (None = inherit the config range)."""
         if not self.range_mode:
             return None
-        dataid_layout = {
+        return CRCRange(mode=self.range_mode, start_byte=self.range_start,
+                        end_byte=self.range_end, **self._dataid_layout())
+
+    def layout_range(self, base: CRCRange | None = None) -> CRCRange:
+        """This profile's range, or its DataID layout applied to ``base``.
+
+        Used when a profile inherits the global configured range.
+        """
+        explicit = self.to_range()
+        if explicit is not None:
+            return explicit
+        return replace(base or CRCRange(), **self._dataid_layout())
+
+    def _dataid_layout(self) -> dict:
+        """DataID/layout fields copied onto a CRCRange."""
+        return {
             "dataid_position": self.dataid_position,
             "dataid_byte_order": self.dataid_byte_order,
             "dataid_mode": self.dataid_mode,
@@ -86,8 +101,6 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
             "dataid_list_index_byte": self.dataid_list_index_byte,
             "crc_byte_swap": self.byte_swap,
         }
-        return CRCRange(mode=self.range_mode, start_byte=self.range_start,
-                        end_byte=self.range_end, **dataid_layout)
 
 
 # Field names accepted in a profile override (validated by load_profiles).
@@ -101,7 +114,7 @@ _BOOL_PROFILE_FIELDS = frozenset({"byte_swap", "dataid_in_crc"})
 _ENUM_PROFILE_FIELDS = {
     "dataid_position": ("append", "prepend"),
     "dataid_byte_order": ("lo_hi", "hi_lo"),
-    "dataid_mode": ("", "both", "low", "nibble"),
+    "dataid_mode": ("", "both", "low", "alt", "nibble"),
     "range_mode": ("", "exclude_crc", "custom_range", "segment", "full_payload"),
 }
 
@@ -153,12 +166,12 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         crc_width=8,
         # DATAID_ALT: the low byte on even counters, the high byte on odd ones.
         dataid_position="prepend", dataid_mode="alt", byte_swap=False,
-        range_mode="exclude_crc", counter_max_valid=14,
+        counter_max_valid=14,
     ),
     "p01l": E2EProfile(
         key="p01l", name="Profile 1 (LOW)", preset="CRC8/SAE-J1850-ZERO",
         crc_width=8, dataid_position="prepend", dataid_mode="low",
-        byte_swap=False, range_mode="exclude_crc", counter_max_valid=14,
+        byte_swap=False, counter_max_valid=14,
     ),
     "p01n": E2EProfile(
         key="p01n", name="Profile 1 (nibble)", preset="CRC8/SAE-J1850-ZERO",
@@ -166,7 +179,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # DATAID_NIBBLE: low byte + zero high byte in the CRC; the high nibble
         # travels in payload byte 1.
         dataid_position="prepend", dataid_mode="nibble", byte_swap=False,
-        range_mode="exclude_crc", counter_max_valid=14,
+        counter_max_valid=14,
     ),
     "p02": E2EProfile(
         key="p02", name="Profile 2", preset="CRC8/H2F", crc_width=8,
@@ -217,9 +230,9 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
     "p11": E2EProfile(
         key="p11", name="Profile 11", preset="CRC8/SAE-J1850-ZERO", crc_width=8,
         # CRC in byte 0, counter low nibble of byte 1, implicit DataID
-        # prepended (DATAID_BOTH).
+        # prepended (DATAID_BOTH). Counter 15 is invalid (0..14), as in P01.
         dataid_position="prepend", dataid_mode="both", byte_swap=False,
-        range_mode="exclude_crc", counter_max_valid=14,
+        counter_max_valid=14,
     ),
     "p11n": E2EProfile(
         key="p11n", name="Profile 11 (nibble)", preset="CRC8/SAE-J1850-ZERO",
@@ -228,7 +241,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # high byte; the DataID high nibble travels in payload byte 1 and is
         # covered by the range. Counter is still the low nibble of byte 1.
         dataid_position="prepend", dataid_mode="nibble", byte_swap=False,
-        range_mode="exclude_crc", counter_max_valid=14,
+        counter_max_valid=14,
     ),
     "p22": E2EProfile(
         key="p22", name="Profile 22", preset="CRC8/H2F", crc_width=8,
@@ -254,9 +267,15 @@ _RANGE_FIELDS = {
 }
 
 
-def _has_mode(text: str, mode: str) -> bool:
+def profile_number(text: str) -> int | None:
+    """Extract the E2E profile number from a hint/comment ("Profile 11" → 11)."""
+    match = _PROFILE_NUMBER.search(text or '')
+    return int(match.group(1)) if match else None
+
+
+def has_dataid_mode(text: str, mode: str) -> bool:
     """True for ALT/LOW/NIBBLE as a standalone token ("DATAID_ALT" counts)."""
-    return re.search(rf'(?<![A-Z]){mode}(?![A-Z])', text) is not None
+    return re.search(rf'(?<![A-Z]){mode}(?![A-Z])', text.upper()) is not None
 
 
 def profile_key_from_hint(hint: str) -> str | None:  # pylint: disable=too-many-return-statements
@@ -265,22 +284,18 @@ def profile_key_from_hint(hint: str) -> str | None:  # pylint: disable=too-many-
     DataID modes select their variants: ``ALT``/``LOW``/``NIBBLE`` map P01 to
     ``p01a``/``p01l``/``p01n``, and ``NIBBLE`` maps P11 to ``p11n``.
     """
-    if not hint:
+    number = profile_number(hint)
+    if number is None:
         return None
-    match = _PROFILE_NUMBER.search(hint)
-    if not match:
-        return None
-    number = int(match.group(1))
     key = f"p{number:02d}"
-    upper = hint.upper()
     if number == 1:
-        if _has_mode(upper, 'NIBBLE'):
+        if has_dataid_mode(hint, 'NIBBLE'):
             return 'p01n'
-        if _has_mode(upper, 'ALT'):
+        if has_dataid_mode(hint, 'ALT'):
             return 'p01a'
-        if _has_mode(upper, 'LOW'):
+        if has_dataid_mode(hint, 'LOW'):
             return 'p01l'
-    elif number == 11 and _has_mode(upper, 'NIBBLE'):
+    elif number == 11 and has_dataid_mode(hint, 'NIBBLE'):
         return 'p11n'
     return key
 

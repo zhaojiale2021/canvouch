@@ -56,6 +56,16 @@ class ProtectionMapOps:  # pylint: disable=protected-access
         """Underlying single-DBC maps this view applies operations to."""
         raise NotImplementedError
 
+    def iter_groups(self):
+        """Yield every protection group across all underlying maps.
+
+        ``ChannelProtectionMap.messages`` is a flattened, first-map-wins view;
+        diagnostics that must not miss a channel use this iterator instead.
+        """
+        for pm in self._maps():
+            for protections in pm.messages.values():
+                yield from protections
+
     def apply_crc_params(self, params):
         """Apply the same CRC params to every protection group."""
         for pm in self._maps():
@@ -154,15 +164,7 @@ def _apply_profile_layout(prot: MessageProtection, profile, fallback_range):
             profile_range = replace(profile_range, dataid=base.dataid)
         prot.crc_range = profile_range
     else:
-        prot.crc_range = replace(
-            base,
-            dataid_position=profile.dataid_position,
-            dataid_byte_order=profile.dataid_byte_order,
-            dataid_mode=profile.dataid_mode,
-            dataid_in_crc=profile.dataid_in_crc,
-            dataid_list_index_byte=profile.dataid_list_index_byte,
-            crc_byte_swap=profile.byte_swap,
-        )
+        prot.crc_range = profile.layout_range(base)
     # The profile owns the counter semantics: a limit inferred from a
     # width-guessed profile must not survive a reclassification.
     prot.rc_max_valid = (
@@ -254,7 +256,7 @@ class DBCProtectionMap(ProtectionMapOps):
                     prot.checksum_signal = None
                     applied += 1
                     continue
-                if algo in ('p01', 'p01a', 'p01l', 'p01n'):
+                if algo in ('p01', 'p01a', 'p01l', 'p01n', 'p11', 'p11n'):
                     # Profile 1 variants: DataID parsed from the comment
                     # ("DataID：0x00EB"). The DataID workbook is applied first
                     # and is the explicit artifact, so the comment only fills
@@ -585,15 +587,7 @@ class DBCProtectionMap(ProtectionMapOps):
                     # byte range but apply the profile's layout; otherwise the
                     # global config wins and P01 DataIDs land on the wrong side.
                     base = prot.crc_range or CRCRange()
-                    prot.crc_range = replace(
-                        base,
-                        dataid_position=profile.dataid_position,
-                        dataid_byte_order=profile.dataid_byte_order,
-                        dataid_mode=profile.dataid_mode,
-                        dataid_in_crc=profile.dataid_in_crc,
-                        dataid_list_index_byte=profile.dataid_list_index_byte,
-                        crc_byte_swap=profile.byte_swap,
-                    )
+                    prot.crc_range = profile.layout_range(base)
                 applied += 1
         return applied
 
@@ -664,6 +658,9 @@ class DBCProtectionMap(ProtectionMapOps):
         Returns:
             Number of groups that received a list.
         """
+        # pylint: disable=import-outside-toplevel
+        from crc_checker.crc.profiles import profile_key_from_hint
+
         by_id: dict[int, bytes] = {}
         by_name: dict[str, bytes] = {}
         for key, value in (lists or {}).items():
@@ -679,6 +676,15 @@ class DBCProtectionMap(ProtectionMapOps):
         applied = 0
         for prot_list in self.messages.values():
             for prot in prot_list:
+                # A DataIDList only makes sense for Profile 2/22 (or a custom
+                # profile that opted in via dataid_list_index_byte). A message
+                # may mix profiles, so never hand the list to a P05 group.
+                uses_list = (
+                    profile_key_from_hint(prot.e2e_profile) in ('p02', 'p22')
+                    or (prot.crc_range is not None
+                        and prot.crc_range.dataid_list_index_byte >= 0))
+                if not uses_list:
+                    continue
                 spec = None
                 if prot.checksum_signal:
                     spec = by_name.get(prot.checksum_signal.name)

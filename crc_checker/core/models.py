@@ -60,7 +60,8 @@ class CRCRange:
     dataid_byte_order: str = "lo_hi"  # "lo_hi" (low byte first) | "hi_lo" (high byte first)
     dataid_width: int = 2        # bytes of DataID entering the CRC: 2 = both, 1 = low only (P02)
     # "" = legacy behaviour from dataid_width. "both" = low+high byte,
-    # "low" = low byte only, "nibble" = low byte followed by 0x00 (P11
+    # "low" = low byte only, "alt" = low/high chosen by counter parity
+    # (resolved by CRCVerifier), "nibble" = low byte followed by 0x00 (P11
     # DATAID_NIBBLE, the high nibble travels in the payload).
     dataid_mode: str = ""
     # False = the DataID sits in the payload and is covered as ordinary bytes

@@ -416,13 +416,6 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
         counts["profiles"] = protection_map.apply_profiles(
             profiles, select_by_width=cfg.crc_profile_by_width)
 
-    if cfg.crc_dataid_lists:
-        parsed_lists = {
-            key: parse_dataid_list(value)
-            for key, value in cfg.crc_dataid_lists.items()
-        }
-        counts["dataid_lists"] = protection_map.apply_dataid_lists(parsed_lists)
-
     if cfg.crc_skip:
         counts["skip"] = protection_map.apply_skip(cfg.crc_skip)
 
@@ -432,6 +425,15 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     if cfg.crc_auto_classify:
         counts["auto_classify"] = protection_map.apply_comment_classification(
             crc_params, fallback_range=global_range, profiles=profiles)
+
+    # After classification, so lists only land on P02/P22 groups (a message
+    # may carry several E2E instances with different profiles).
+    if cfg.crc_dataid_lists:
+        parsed_lists = {
+            key: parse_dataid_list(value)
+            for key, value in cfg.crc_dataid_lists.items()
+        }
+        counts["dataid_lists"] = protection_map.apply_dataid_lists(parsed_lists)
 
     if cfg.crc_range_overrides:
         counts["range_overrides"] = protection_map.apply_range_overrides(
@@ -936,15 +938,22 @@ def generate_example_config(output_path: str):
             "profile_by_width": False,
             "_profiles_comment": (
                 "Optional per-profile overrides; unlisted fields keep the built-in value. "
-                "Profile keys: p01 (Profile 1: CRC8/SAE-J1850-ZERO, DataID prepend, "
-                "counter 0..14), p05 (Profile 5: CRC16/CCITT, DataID append, byte_swap, "
-                "range 0..56). Example: "
-                "{\"p01\": {\"preset\": \"CRC8/SAE-J1850-ZERO\", "
+                "Profile keys: p01/p01a/p01l/p01n (Profile 1 BOTH/ALT/LOW/NIBBLE), "
+                "p02 (Profile 2, needs dataid_lists), p04 (Profile 4), p05 (Profile 5), "
+                "p06 (Profile 6), p07 (Profile 7, CRC64), p08 (Profile 8), "
+                "p11/p11n (Profile 11 BOTH/NIBBLE), p22 (Profile 22, needs dataid_lists). "
+                "Example: {\"p01\": {\"preset\": \"CRC8/SAE-J1850-ZERO\", "
                 "\"dataid_position\": \"prepend\", \"byte_swap\": false, "
                 "\"counter_max_valid\": 14, "
                 "\"range\": {\"mode\": \"custom_range\", \"start_byte\": 0, \"end_byte\": -1}}}"
             ),
             "profiles": {},
+            "_dataid_lists_comment": (
+                "Profile 2/22 only: a 16-byte DataIDList per message, indexed by the "
+                "counter low nibble. Example: "
+                "{\"Msg_P02\": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]}"
+            ),
+            "dataid_lists": {},
             "_range_overrides_comment": (
                 "Per-message/signal CRC range, keyed by frame id/name or checksum signal "
                 "name. Example: {\"CCU_1_CRC_2\": {\"mode\": \"custom_range\", "

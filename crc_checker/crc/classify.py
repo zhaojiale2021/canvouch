@@ -21,6 +21,7 @@ import re
 
 from crc_checker.core.models import CRCParams
 from crc_checker.crc.presets import get_preset
+from crc_checker.crc.profiles import has_dataid_mode, profile_number
 
 # Order matters: sum-XOR is matched before generic XOR-seed.
 _LITERAL_HEX = re.compile(r'0[xX][0-9A-Fa-f]+')
@@ -30,29 +31,22 @@ _DATAID_RE = re.compile(r'DataID\s*[：:=]?\s*0[xX]([0-9A-Fa-f]+)', re.IGNORECAS
 _BYTE_INDEX_RE = re.compile(r'BYTE\s*(\d+)', re.IGNORECASE)
 # Compact range "byte1..7" (end index has no leading "byte").
 _BYTE_RANGE_RE = re.compile(r'BYTE\s*(\d+)\s*\.\.\s*(\d+)', re.IGNORECASE)
-# E2E profile number after the word PROFILE, e.g. "E2E Profile 11 CRC".
-_PROFILE_NUMBER_RE = re.compile(r'PROFILE[^0-9]{0,12}([0-9]+)')
-
-
-def _has_mode(text: str, mode: str) -> bool:
-    """True for ALT/LOW/NIBBLE as a standalone token ("DATAID_ALT" counts)."""
-    return re.search(rf'(?<![A-Z]){mode}(?![A-Z])', text) is not None
 
 
 def _profile_key_from_comment(number: int, desc_u: str) -> str:  # pylint: disable=too-many-return-statements
     """Map an E2E profile number (and DataID-mode words) to a profile key."""
     if number == 1:
-        if _has_mode(desc_u, 'NIBBLE'):
+        if has_dataid_mode(desc_u, 'NIBBLE'):
             return 'p01n'
-        if _has_mode(desc_u, 'ALT'):
+        if has_dataid_mode(desc_u, 'ALT'):
             return 'p01a'
-        if _has_mode(desc_u, 'LOW'):
+        if has_dataid_mode(desc_u, 'LOW'):
             return 'p01l'
         return 'p01'
     if number == 11:
-        if _has_mode(desc_u, 'NIBBLE'):
+        if has_dataid_mode(desc_u, 'NIBBLE'):
             return 'p11n'
-        if _has_mode(desc_u, 'ALT') or _has_mode(desc_u, 'LOW'):
+        if has_dataid_mode(desc_u, 'ALT') or has_dataid_mode(desc_u, 'LOW'):
             # Profile 11 defines only DATAID_BOTH and DATAID_NIBBLE.
             return 'skip'
         return 'p11'
@@ -77,9 +71,9 @@ def classify_crc_algo(comment: str) -> str:  # pylint: disable=too-many-return-s
     if '另附' in desc:
         return 'skip'
 
-    profile_hit = _PROFILE_NUMBER_RE.search(desc_u) if 'PROFILE' in desc_u else None
-    if profile_hit:
-        return _profile_key_from_comment(int(profile_hit.group(1)), desc_u)
+    profile_no = profile_number(desc_u)
+    if profile_no is not None:
+        return _profile_key_from_comment(profile_no, desc_u)
 
     # A sub-byte (nibble) checksum outside a named E2E profile is not
     # auto-generatable.

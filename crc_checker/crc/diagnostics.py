@@ -60,17 +60,16 @@ def drop_list_profiles_without_list(warnings: list[str], protection_map) -> int:
     would compare every frame against a CRC computed over the wrong input.
     """
     dropped = 0
-    for prot_list in protection_map.messages.values():
-        for prot in prot_list:
-            if (prot.checksum_signal is not None
-                    and profile_key_from_hint(prot.e2e_profile) in ('p02', 'p22')
-                    and prot.dataid_list is None):
-                warnings.append(
-                    f"{prot.frame_name}.{prot.checksum_signal.name}: "
-                    "Profile 2/22 needs crc.dataid_lists (16 bytes); "
-                    "checksum dropped")
-                prot.checksum_signal = None
-                dropped += 1
+    for prot in protection_map.iter_groups():
+        if (prot.checksum_signal is not None
+                and profile_key_from_hint(prot.e2e_profile) in ('p02', 'p22')
+                and prot.dataid_list is None):
+            warnings.append(
+                f"{prot.frame_name}.{prot.checksum_signal.name}: "
+                "Profile 2/22 needs crc.dataid_lists (16 bytes); "
+                "checksum dropped")
+            prot.checksum_signal = None
+            dropped += 1
     return dropped
 
 
@@ -83,19 +82,18 @@ def warn_crc_width_mismatches(warnings: list[str], protection_map) -> None:
     are the supported way to pick the algorithm per message.
     """
     reported: set[tuple[str, str, int, int]] = set()
-    for protections in protection_map.messages.values():
-        for protection in protections:
-            signal = protection.checksum_signal
-            params = protection.crc_params
-            if signal is None or params is None or params.checksum_type != "crc":
-                continue
-            if signal.length == params.width:
-                continue
-            key = (protection.frame_name, signal.name, params.width, signal.length)
-            if key in reported:
-                continue
-            reported.add(key)
-            warnings.append(
-                f"{protection.frame_name}.{signal.name}: DBC signal is "
-                f"{signal.length} bits but {params.name} is {params.width} bits "
-                "(use crc.profiles / crc.overrides to pick the right algorithm)")
+    for protection in protection_map.iter_groups():
+        signal = protection.checksum_signal
+        params = protection.crc_params
+        if signal is None or params is None or params.checksum_type != "crc":
+            continue
+        if signal.length == params.width:
+            continue
+        key = (protection.frame_name, signal.name, params.width, signal.length)
+        if key in reported:
+            continue
+        reported.add(key)
+        warnings.append(
+            f"{protection.frame_name}.{signal.name}: DBC signal is "
+            f"{signal.length} bits but {params.name} is {params.width} bits "
+            "(use crc.profiles / crc.overrides to pick the right algorithm)")

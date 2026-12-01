@@ -60,7 +60,7 @@
             "width": {
               "type": "integer",
               "minimum": 8,
-              "maximum": 32
+              "maximum": 64
             },
             "poly": {
               "type": [

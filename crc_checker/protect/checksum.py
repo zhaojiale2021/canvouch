@@ -121,7 +121,8 @@ class CRCVerifier(ProtectionAlgorithm):
         # Profile 2 selects one byte from the per-message DataIDList using the
         # counter low nibble; other profiles use the configured DataID value.
         selected_dataid = protection.dataid
-        if protection.dataid_list is not None:
+        if (protection.dataid_list is not None
+                and crc_range.dataid_list_index_byte >= 0):
             index = _dataid_list_index(frame, protection, crc_range, cs_signal)
             if index is None:
                 return None

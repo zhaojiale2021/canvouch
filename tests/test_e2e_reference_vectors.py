@@ -8,10 +8,11 @@ implementation of the AUTOSAR E2E protocol, so these vectors pin our CRC
 presets and profile layouts to a second implementation rather than to our own
 assumptions.
 
-Covered: Profile 1 (DATAID_BOTH), Profile 4, Profile 5, Profile 6 and
-Profile 11 (DATAID_BOTH). Profile 1/11 DATAID_ALT/LOW/NIBBLE modes and
-Profile 2/7/8/22 are not modelled yet; those comments are classified as
-``skip`` so they are never verified against the wrong layout.
+Covered: Profile 1 BOTH/ALT/LOW/NIBBLE, Profile 2, 4, 5, 6, 7, 8,
+Profile 11 BOTH/NIBBLE and Profile 22. Profile 11 defines only BOTH and
+NIBBLE (ALT/LOW comments are classified as ``skip``); profile numbers that are
+not implemented are also skipped so they are never verified against the wrong
+layout.
 """
 
 import pytest
@@ -19,12 +20,15 @@ import pytest
 from crc_checker.config import (
     RunConfig, apply_crc_config, parse_dataid_list,
 )
-from crc_checker.core.models import CanFrame
+from crc_checker.core.models import CanFrame, CRCRange
 from crc_checker.crc.classify import build_crc_params_from_comment, classify_crc_algo
+from crc_checker.crc.diagnostics import drop_list_profiles_without_list
 from crc_checker.crc.engine import CRCEngine
 from crc_checker.crc.presets import get_preset
 from crc_checker.crc.profiles import load_profiles, profile_key_from_hint
-from crc_checker.dbc.models import DBCProtectionMap, MessageProtection, SignalInfo
+from crc_checker.dbc.models import (
+    ChannelProtectionMap, DBCProtectionMap, MessageProtection, SignalInfo,
+)
 from crc_checker.protect.checksum import CRCVerifier
 
 
@@ -129,7 +133,9 @@ def _verify(profile_key, data, *, dataid=None, dataid_list=None, start_bit=0,  #
     protection.checksum_signal = SignalInfo(
         name="REF_CRC", start_bit=start_bit, length=length, byte_order=byte_order)
     protection.crc_params = profile.to_params()
-    protection.crc_range = profile.to_range()
+    # Mirrors a real run where the global range was applied before the
+    # profile; a profile without an explicit range only owns the layout.
+    protection.crc_range = profile.layout_range()
     protection.dataid = dataid
     protection.dataid_list = dataid_list
     protection.e2e_profile = profile.name
@@ -678,3 +684,79 @@ def test_profile_reclassification_clears_inferred_counter_limit():
     pm.apply_comment_classification(None)
     assert prot.e2e_profile == "Profile 22"
     assert prot.rc_max_valid is None
+
+
+# ---------------------------------------------------------------------------
+# Review regressions
+# ---------------------------------------------------------------------------
+
+def test_dataid_list_only_reaches_list_profiles():
+    """A message mixing P05 and P02 must not hand the list to the P05 group."""
+    p05 = MessageProtection(frame_id=0x1AE, frame_name="Mix", dlc=64)
+    p05.pair_suffix = "Mix_1"
+    p05.checksum_signal = SignalInfo(name="Mix_CRC_1", start_bit=0, length=16)
+    p05.e2e_profile = "Profile 5"
+    p02 = MessageProtection(frame_id=0x1AE, frame_name="Mix", dlc=64)
+    p02.pair_suffix = "Mix_2"
+    p02.checksum_signal = SignalInfo(name="Mix_CRC_2", start_bit=16, length=8)
+    p02.e2e_profile = "Profile 2"
+    pm = DBCProtectionMap()
+    pm.messages = {0x1AE: [p05, p02]}
+
+    assert pm.apply_dataid_lists({"Mix": bytes(range(16))}) == 1
+    assert p05.dataid_list is None
+    assert p02.dataid_list == bytes(range(16))
+
+
+def test_diagnostics_visit_every_channel():
+    """P02/P22 checksums on a non-first channel are still dropped/warned."""
+    ch0 = DBCProtectionMap()
+    ch0.messages = {0x700: [_p02_group()]}
+    ch1 = DBCProtectionMap()
+    ch1.messages = {0x700: [_p02_group()]}
+    for pmap in (ch0, ch1):
+        pmap.messages[0x700][0].e2e_profile = "Profile 2"
+    pm = ChannelProtectionMap()
+    pm.set_channel(0, ch0)
+    pm.set_channel(1, ch1)
+
+    warnings: list[str] = []
+    assert drop_list_profiles_without_list(warnings, pm) == 2
+    assert len(warnings) == 2
+    assert all(prot.checksum_signal is None
+               for pmap in (ch0, ch1)
+               for prot in pmap.messages[0x700])
+
+
+def test_p11_comment_dataid_is_used():
+    """Profile 11 comments support the same DataID:0x.. annotation as P01."""
+    pm = DBCProtectionMap()
+    prot = _comment_prot("E2E Profile 11 CRC DataID:0x0123", 8)
+    pm.messages = {0x200: [prot]}
+    pm.apply_comment_classification(None)
+    assert prot.dataid == 0x0123
+    assert prot.dataid_source == "DBC comment"
+
+    frame = CanFrame(
+        timestamp=0.0, arbitration_id=0x200, dlc=8,
+        data=bytes.fromhex("cc00000000000000"))
+    verdict = CRCVerifier().verify(frame, prot)
+    assert verdict.is_pass, verdict.detail
+
+
+def test_p01_alt_keeps_the_configured_range():
+    """A mode profile inherits the global range instead of forcing exclude_crc."""
+    pm = DBCProtectionMap()
+    prot = _comment_prot("E2E Profile 1A ALT CRC", 8)
+    pm.messages = {0x200: [prot]}
+    fallback = CRCRange(mode="custom_range", start_byte=0, end_byte=13)
+    pm.apply_comment_classification(None, fallback_range=fallback)
+    assert prot.crc_range.mode == "custom_range"
+    assert (prot.crc_range.start_byte, prot.crc_range.end_byte) == (0, 13)
+    assert prot.crc_range.dataid_mode == "alt"
+
+
+def test_alt_dataid_mode_is_a_valid_override():
+    """The built-in p01a mode can be repeated in crc.profiles."""
+    profiles = load_profiles({"p01a": {"dataid_mode": "alt"}})
+    assert profiles["p01a"].dataid_mode == "alt"
