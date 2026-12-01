@@ -30,16 +30,25 @@ _DATAID_RE = re.compile(r'DataID\s*[：:=]?\s*0[xX]([0-9A-Fa-f]+)', re.IGNORECAS
 _BYTE_INDEX_RE = re.compile(r'BYTE\s*(\d+)', re.IGNORECASE)
 # Compact range "byte1..7" (end index has no leading "byte").
 _BYTE_RANGE_RE = re.compile(r'BYTE\s*(\d+)\s*\.\.\s*(\d+)', re.IGNORECASE)
+# E2E profile number after the word PROFILE, e.g. "E2E Profile 11 CRC".
+_PROFILE_NUMBER_RE = re.compile(r'PROFILE[^0-9]{0,12}([0-9]+)')
 
 
 def classify_crc_algo(comment: str) -> str:  # pylint: disable=too-many-return-statements
     """Classify a checksum signal's algorithm from its DBC comment.
 
-    Returns one of "crc8" | "sum" | "sum_xor" | "xor_seed" | "p01" | "p05" | "skip"
-    ('' if not classified).
+    Returns one of "crc8" | "sum" | "sum_xor" | "xor_seed" | "p01" | "p02" |
+    "p04" | "p05" | "p06" | "p11" | "p11n" | "skip" ('' if not classified).
     """
     desc = comment or ''
     desc_u = desc.upper()
+
+    # Profile 11 DATAID_NIBBLE is a supported profile mode even though the
+    # comment contains "nibble". Check it before the generic sub-byte skip.
+    profile_hit = _PROFILE_NUMBER_RE.search(desc_u)
+    if ('PROFILE' in desc_u and 'NIBBLE' in desc_u and profile_hit
+            and int(profile_hit.group(1)) == 11):
+        return 'p11n'
 
     # Algorithm described in an external file, or a sub-byte (nibble)
     # checksum — not auto-generatable.
@@ -62,6 +71,16 @@ def classify_crc_algo(comment: str) -> str:  # pylint: disable=too-many-return-s
     # to the generic "CRC" → crc8 branch below.
     if 'PROFILE' in desc_u and re.search(r'PROFILE[^0-9]{0,12}5(?![0-9])', desc_u):
         return 'p05'
+
+    # Other profile numbers. Profiles 2/4/6/11 have implementations in
+    # crc/profiles.py; any other E2E profile (7, 8, 22, ...) has a layout we
+    # cannot compute yet, so it must be skipped — falling through to the
+    # generic CRC8 branch would verify every frame against the wrong layout.
+    if profile_hit:
+        profile_number = int(profile_hit.group(1))
+        if profile_number in (2, 4, 6, 11):
+            return f'p{profile_number:02d}'
+        return 'skip'
 
     # Sum checksums list the participating bytes ("byte0/byte1/...") and AND
     # the result with 0xFF. A checksum may start at byte1 when the CRC sits in
@@ -129,10 +148,12 @@ def build_crc_params_from_comment(comment: str,
             CRC8/SAE-J1850 is used.
     """
     algo = classify_crc_algo(comment)
-    if not algo or algo in ('skip', 'p05'):
+    if not algo or algo == 'skip' or (algo.startswith('p') and algo != 'p01'):
         # skip: the caller drops the checksum signal (no auto-verification).
-        # p05: the comment names an E2E profile; params come from
-        # DBCProtectionMap.apply_profiles (crc/profiles.py).
+        # pXX (except p01): the comment names an E2E profile; params come from
+        # DBCProtectionMap.apply_profiles (crc/profiles.py). Profile 1A keeps
+        # returning its preset here because the p01 branch below also parses
+        # its DataID from the comment.
         return None
     if algo in ('sum', 'sum_xor'):
         # "and 0xFF": plain additive sum, no final XOR. "XOR 0xFF": sum then

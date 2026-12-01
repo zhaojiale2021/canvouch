@@ -56,9 +56,13 @@ consumes `verify/` models only.
 - **`crc_checker/crc/`** — lookup-table CRC engine (`engine.py`, CRC8/16/32 and
   the non-CRC `sum` / `sum_xor` / `xor_seed` types), presets (`presets.py`,
   including the validation registry), E2E profile table (`profiles.py`: `p01` /
-  `p05`, selected by DataID hint or CRC width), custom-parameter parsing
+  `p02` / `p04` / `p05` / `p06` / `p11` / `p11n`, selected by DataID hint; only
+  P01/P05 are also guessed from CRC width), custom-parameter parsing
   (`custom.py`, shared by CLI + config) and DBC-comment classification
-  (`classify.py`: Profile 1A / 5, SAE-J1850, SUM8, SUM8/XOR-FF, XOR8/SEED, skip).
+  (`classify.py`: Profile 1A / 2 / 4 / 5 / 6 / 11 BOTH+NIBBLE, SAE-J1850, SUM8,
+  SUM8/XOR-FF, XOR8/SEED, skip — other profile numbers are skipped, not
+  guessed). `diagnostics.py` holds `crc.dataid_lists` parsing and the run-time
+  P02/width warnings.
   `CRCParams` is frozen and cached by value in `CRCVerifier`.
 - **`crc_checker/dbc/`** — `parser.py` wraps canmatrix (encoding auto-detected
   utf-8 → gbk → latin-1); `resolver.py` applies the configured patterns and

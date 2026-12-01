@@ -14,6 +14,7 @@ from pathlib import Path
 
 from crc_checker.config import RunConfig, apply_crc_config
 from crc_checker.core.models import CRCParams
+from crc_checker.crc.profiles import profile_key_from_hint
 from crc_checker.dbc.models import ChannelProtectionMap, DBCProtectionMap
 from crc_checker.dbc.parser import (
     parse_all_dbc,
@@ -286,7 +287,7 @@ def _apply_dataid(  # pylint: disable=too-many-locals,too-many-branches,too-many
     return entries, sheet, 0
 
 
-def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches
+def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
                          cfg: RunConfig,
                          trace_sample: str | list[str] | None = None,
                          cancellation_token: CancellationToken | None = None,
@@ -374,6 +375,8 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches
     check_cancelled()
     for key, label in (
         ("profiles", "E2E profiles applied"),
+        ("dataid_lists", "Profile-2 DataIDLists applied"),
+        ("p02_dropped", "Profile-2 checksums dropped (no DataIDList)"),
         ("range_overrides", "CRC range overrides applied"),
         ("skip", "CRC skip list removed"),
         ("auto_classify", "CRC auto-classify (DBC comments)"),
@@ -390,7 +393,11 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches
             if id(protection) not in present:
                 skip_reason = "skip list"
             elif had_checksum and protection.checksum_signal is None:
-                skip_reason = "checksum dropped (DBC comment: not computable)"
+                if (profile_key_from_hint(protection.e2e_profile) == "p02"
+                        and protection.dataid_list is None):
+                    skip_reason = "checksum dropped (Profile 2: no DataIDList)"
+                else:
+                    skip_reason = "checksum dropped (DBC comment: not computable)"
             else:
                 skip_reason = ""
             resolved_groups.append(

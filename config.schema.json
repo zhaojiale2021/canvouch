@@ -130,7 +130,7 @@
         },
         "profiles": {
           "type": "object",
-          "description": "Per-profile overrides (p01 / p05).",
+          "description": "Per-profile overrides (p01 / p02 / p04 / p05 / p06 / p11 / p11n).",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": true
@@ -165,6 +165,28 @@
                 "minimum": -1
               }
             }
+          }
+        },
+        "dataid_lists": {
+          "type": "object",
+          "description": "Profile 2: per-message 16-byte DataIDList, indexed by the counter low nibble.",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 255
+                },
+                "minItems": 16,
+                "maxItems": 16
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9A-Fa-fxX\\s,;:_-]+$"
+              }
+            ]
           }
         },
         "skip": {

@@ -180,21 +180,32 @@ class CRCEngine:
         compute_bytes = self._extract_range(bytes(data), crc_range, len(data),
                                             crc_byte_start, crc_byte_end)
 
-        # Prepend DataID if present (AUTOSAR E2E) — low byte first
-        if crc_range.dataid is not None:
+        # Prepend/append DataID if present (AUTOSAR E2E). Profile 4 carries the
+        # DataID as an explicit payload field, already inside compute_bytes —
+        # injecting it again would shift every CRC input byte.
+        if crc_range.dataid is not None and crc_range.dataid_in_crc:
             dataid_lo = crc_range.dataid & 0xFF
             dataid_hi = (crc_range.dataid >> 8) & 0xFF
-            if crc_range.dataid_width == 1:
-                # P02: the CRC input is the single DataIDList[counter] byte (low byte)
+            if crc_range.dataid_mode == "low" or (
+                    not crc_range.dataid_mode and crc_range.dataid_width == 1):
+                # P02: the CRC input is the single DataIDList[counter] byte
                 dataid_bytes = bytes([dataid_lo])
+            elif crc_range.dataid_mode == "nibble":
+                # P11 DATAID_NIBBLE: low byte, then a zero placeholder for the
+                # high byte (the high nibble travels inside the payload).
+                if crc_range.dataid_byte_order == "hi_lo":
+                    dataid_bytes = bytes([0x00, dataid_lo])
+                else:
+                    dataid_bytes = bytes([dataid_lo, 0x00])
             elif crc_range.dataid_byte_order == "hi_lo":
                 dataid_bytes = bytes([dataid_hi, dataid_lo])
             else:
                 dataid_bytes = bytes([dataid_lo, dataid_hi])
-            if crc_range.dataid_position == "append":
-                compute_bytes = compute_bytes + dataid_bytes
-            else:
-                compute_bytes = dataid_bytes + compute_bytes
+            if dataid_bytes:
+                if crc_range.dataid_position == "append":
+                    compute_bytes = compute_bytes + dataid_bytes
+                else:
+                    compute_bytes = dataid_bytes + compute_bytes
 
         return self.compute(compute_bytes)
 

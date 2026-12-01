@@ -55,7 +55,7 @@ class TestLoadConfigTypeValidation:
         ({"profiles": [1]}, "crc.profiles"),
         ({"profiles": {"p01": {"counter_max_valid": "bad"}}},
          "counter_max_valid"),
-        ({"profiles": {"p11": {"crc_width": 8}}}, "preset"),
+        ({"profiles": {"p99": {"crc_width": 8}}}, "preset"),
         ({"range_overrides": {"X": {"mode": []}}}, "mode"),
         ({"range_overrides": {"X": {"start_byte": "0"}}}, "start_byte"),
         ({"custom": {"width": 8, "poly": 0x2F, "type": []}}, "crc.custom.type"),
@@ -63,6 +63,9 @@ class TestLoadConfigTypeValidation:
         ({"skip": 5}, "crc.skip"),
         ({"overrides": ["SUM8"]}, "crc.overrides"),
         ({"range_overrides": ["x"]}, "crc.range_overrides"),
+        ({"dataid_lists": [1]}, "crc.dataid_lists"),
+        ({"dataid_lists": {"Msg": [1, 2]}}, "16 bytes"),
+        ({"dataid_lists": {"Msg": [0] * 15 + [999]}}, "0..255"),
         ({"profile_by_width": "yes"}, "crc.profile_by_width"),
     ])
     def test_crc_section_types(self, tmp_path, crc, needle):

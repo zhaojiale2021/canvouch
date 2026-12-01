@@ -9,12 +9,48 @@ data. `canvouch presets` prints the same status.
 
 | Preset | How it was verified |
 |--------|---------------------|
-| `CRC16/CCITT` (E2E Profile 5) | Full E2E runs over captured CAN FD traces: expected values matched for every protected frame, including DataID append and CRC byte swap. |
-| `CRC8/SAE-J1850-ZERO` (E2E Profile 1 / 1A) | Full E2E runs over captured traces, including prepended DataID and the 4-bit counter range 0..14. |
+| `CRC16/CCITT` (E2E Profile 5 / 6) | Full E2E runs over captured CAN FD traces for Profile 5: expected values matched for every protected frame, including DataID append and CRC byte swap. Profile 6 uses the same CRC over a different header layout and is pinned to AUTOSAR reference vectors. |
+| `CRC8/SAE-J1850-ZERO` (E2E Profile 1 / 1A / 11) | Full E2E runs over captured traces for Profile 1/1A, including prepended DataID and the 4-bit counter range 0..14. Profile 11 BOTH/NIBBLE shares the same CRC algorithm and is pinned to AUTOSAR reference vectors. |
 | `CRC8/SAE-J1850` | Per-message comment-driven classification over captured traces. |
 | `SUM8/XOR-FF` | Sum-of-bytes-then-XOR checksums over captured traces, including multi-segment CAN FD frames. |
 | `XOR8/SEED` | Byte-wise XOR with a seed constant over captured radar sensor frames. |
 | `SUM8` | Plain additive sum over captured traces. Wider (16-bit) checksum fields in the same family have not been verified. |
+
+## E2E profile coverage
+
+| Profile | CRC | Layout | Validation |
+|---------|-----|--------|------------|
+| 1 / 1A | CRC8/SAE-J1850-ZERO | DataID prepended, 4-bit counter, DATAID_BOTH only | captured traces |
+| 2 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]` appended | AUTOSAR reference vectors |
+| 4 | CRC32/AUTOSAR | `length(2) \| counter(2) \| DataID(4) \| CRC(4)`; DataID is explicit | AUTOSAR reference vectors |
+| 5 | CRC16/CCITT | DataID appended, CRC byte-swapped, 0..56 byte range | captured traces |
+| 6 | CRC16/CCITT | `CRC(2) \| length(2) \| counter(1)`; DataID appended high byte first | AUTOSAR reference vectors |
+| 11 | CRC8/SAE-J1850-ZERO | CRC byte 0, 4-bit counter, DATAID_BOTH | AUTOSAR reference vectors |
+| 11 NIBBLE | CRC8/SAE-J1850-ZERO | DataID low byte + zero high byte in CRC; high nibble in payload byte 1 | AUTOSAR reference vectors |
+| 7 / 8 / 22 | — | not implemented | comments are classified as `skip` |
+
+Profiles 1 and 11 support DATAID_BOTH; Profile 11 also supports DATAID_NIBBLE
+(select it with a `Profile 11 ... NIBBLE` comment or hint, which maps to the
+`p11n` profile key). Profiles 1/11 DATAID_ALT / DATAID_LOW are not modelled yet.
+Profile 2 requires a per-message 16-byte DataIDList:
+
+```json
+"crc": {
+  "auto_classify": true,
+  "dataid_lists": {
+    "Msg_P02": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+  }
+}
+```
+
+A Profile 2 checksum without a list is dropped with a warning instead of being
+verified against the wrong CRC input. Profiles 2/4/6/11 require an explicit DBC
+comment or DataID profile hint — the CRC-width heuristic only selects P01/P05,
+because 8-bit and 16-bit CRCs are shared by several profiles.
+
+The reference vectors live in `tests/test_e2e_reference_vectors.py` and come
+from [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e)
+(MIT).
 
 ## Not verified with real data
 
