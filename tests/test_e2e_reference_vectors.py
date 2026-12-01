@@ -1,12 +1,16 @@
-"""Known-answer vectors from the AUTOSAR E2E reference implementation.
+"""Known-answer vectors from independent AUTOSAR E2E implementations.
 
-The vectors and check values below were copied from
-https://github.com/zariiii9003/autosar-e2e (MIT, Copyright (c) Artur Drogunow),
-tests ``test_crc.py`` / ``test_p01.py`` / ``test_p04.py`` / ``test_p05.py`` /
-``test_p06.py`` / ``test_p11.py``. That project is an independent C
-implementation of the AUTOSAR E2E protocol, so these vectors pin our CRC
-presets and profile layouts to a second implementation rather than to our own
-assumptions.
+P01/P02/P04/P05/P06/P07/P11 vectors and CRC check values were copied from
+https://github.com/zariiii9003/autosar-e2e (MIT, Copyright (c) Artur
+Drogunow), tests ``test_crc.py`` / ``test_p01.py`` / ``test_p02.py`` /
+``test_p04.py`` / ``test_p05.py`` / ``test_p06.py`` / ``test_p07.py`` /
+``test_p11.py``. That project is an independent C implementation of the
+AUTOSAR E2E protocol, so these vectors pin our CRC presets and profile
+layouts to a second implementation rather than to our own assumptions.
+
+P08 and P22 vectors were copied from
+https://github.com/handohun/autosar-e2e (MIT OR Apache-2.0, Copyright (c) DoHun
+Han), the ``profile8`` / ``profile22`` unit tests.
 
 Covered: Profile 1 BOTH/ALT/LOW/NIBBLE, Profile 2, 4, 5, 6, 7, 8,
 Profile 11 BOTH/NIBBLE and Profile 22. Profile 11 defines only BOTH and
