@@ -660,3 +660,21 @@ def test_config_assigns_p22_list_and_verifies():
         data=bytes.fromhex("1b01000000000000"))
     verdict = CRCVerifier().verify(frame, prot)
     assert verdict.is_pass, verdict.detail
+
+
+def test_profile_reclassification_clears_inferred_counter_limit():
+    """A P01 width guess (0..14) must not cap the P22 4-bit counter."""
+    prot = MessageProtection(frame_id=0x720, frame_name="P22B", dlc=8)
+    prot.pair_suffix = "P22B"
+    prot.checksum_signal = SignalInfo(name="P22B_CRC", start_bit=0, length=8)
+    prot.rolling_counter_signal = SignalInfo(
+        name="P22B_Counter", start_bit=11, length=4, byte_order="big_endian")
+    prot.checksum_comment = "E2E Profile 22 CRC"
+    pm = DBCProtectionMap()
+    pm.messages = {0x720: [prot]}
+    pm.apply_profiles(load_profiles({}), select_by_width=True)
+    assert prot.e2e_profile == "Profile 1"
+    assert prot.rc_max_valid == 14
+    pm.apply_comment_classification(None)
+    assert prot.e2e_profile == "Profile 22"
+    assert prot.rc_max_valid is None

@@ -25,11 +25,11 @@ data. `canvouch presets` prints the same status.
 | 4 | CRC32/AUTOSAR | `length(2) \| counter(2) \| DataID(4) \| CRC(4)`; DataID is explicit | AUTOSAR reference vectors |
 | 5 | CRC16/CCITT | DataID appended, CRC byte-swapped, 0..56 byte range | captured traces |
 | 6 | CRC16/CCITT | `CRC(2) \| length(2) \| counter(1)`; DataID appended high byte first | AUTOSAR reference vectors |
-| 7 | CRC64/AUTOSAR | `CRC(8) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | AUTOSAR reference vectors |
-| 8 | CRC32/AUTOSAR | `CRC(4) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | AUTOSAR reference vectors |
+| 7 | CRC64/AUTOSAR | `CRC(8) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example |
+| 8 | CRC32/AUTOSAR | `CRC(4) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example |
 | 11 | CRC8/SAE-J1850-ZERO | CRC byte 0, 4-bit counter, DATAID_BOTH | AUTOSAR reference vectors |
 | 11 NIBBLE | CRC8/SAE-J1850-ZERO | DataID low byte + zero high byte in CRC; high nibble in payload byte 1 | AUTOSAR reference vectors |
-| 22 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]`, offset-aware | AUTOSAR reference vectors |
+| 22 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]`, offset-aware | reference vectors + synthetic example |
 
 Profile 1 supports DATAID_BOTH (default), ALT (low byte on even counters, high
 byte on odd), LOW and NIBBLE; select a mode with a `Profile 1A ... ALT/LOW/
@@ -83,4 +83,7 @@ To mark an algorithm as verified:
    and update this table plus `VALIDATION` in `crc_checker/crc/presets.py`.
 
 The shipped `examples/example` project exercises Profile 1A, Profile 5, plain
-CRC-8 and SUM8/XOR-FF end to end on synthetic data.
+CRC-8, SUM8/XOR-FF, Profile 7, Profile 8 and Profile 22 (with a DataIDList) end
+to end on a synthetic trace. The P07/P08/P22 example traffic is generated, not
+captured from a vehicle, so it validates the full pipeline but does not count as
+"verified with real data".

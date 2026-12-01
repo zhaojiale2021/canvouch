@@ -163,8 +163,11 @@ def _apply_profile_layout(prot: MessageProtection, profile, fallback_range):
             dataid_list_index_byte=profile.dataid_list_index_byte,
             crc_byte_swap=profile.byte_swap,
         )
-    if profile.counter_max_valid is not None:
-        prot.rc_max_valid = _profile_counter_limit(profile, prot)
+    # The profile owns the counter semantics: a limit inferred from a
+    # width-guessed profile must not survive a reclassification.
+    prot.rc_max_valid = (
+        _profile_counter_limit(profile, prot)
+        if profile.counter_max_valid is not None else None)
 
 
 @dataclass
@@ -569,10 +572,10 @@ class DBCProtectionMap(ProtectionMapOps):
                     continue
                 prot.crc_params = profile.to_params()
                 prot.e2e_profile = profile.name
-                if profile.counter_max_valid is not None:
-                    # Profile 1 counters are 4-bit with 0..14 valid (15 = invalid),
-                    # so the plain 2^n - 1 default would accept an invalid 15.
-                    prot.rc_max_valid = _profile_counter_limit(profile, prot)
+                # Profile counter semantics replace any earlier guess.
+                prot.rc_max_valid = (
+                    _profile_counter_limit(profile, prot)
+                    if profile.counter_max_valid is not None else None)
                 profile_range = profile.to_range()
                 if profile_range is not None:
                     prot.crc_range = profile_range
