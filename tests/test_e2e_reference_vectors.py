@@ -403,10 +403,10 @@ def test_profile2_wrong_list_entry_fails():
 
 
 def test_profile4_does_not_inject_an_implicit_dataid():
-    """Profile 4 transmits the DataID; a configured value must not be prepended.
+    """Profile 4 transmits the DataID; the CRC input is unchanged.
 
-    The CRC covers the explicit header field, so a mismatching configured
-    DataID still yields the same expected value (and a pass).
+    A mismatching configured DataID does not change the CRC value, but the
+    header-field check reports DataIdError.
     """
     frame = bytes.fromhex("001000000a0b0c0d862b055600000000")
     good = _verify("p04", frame, dataid=0x0A0B0C0D, start_bit=64, length=32,
@@ -414,7 +414,9 @@ def test_profile4_does_not_inject_an_implicit_dataid():
     wrong_dataid = _verify("p04", frame, dataid=0xDEADBEEF, start_bit=64,
                            length=32, byte_order="big_endian")
     assert good.expected_value == wrong_dataid.expected_value == 0x862B0556
-    assert wrong_dataid.is_pass
+    assert good.is_pass
+    assert not wrong_dataid.is_pass
+    assert wrong_dataid.e2e_status == "DataIdError"
 
 
 def test_reference_corruption_is_reported():

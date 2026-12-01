@@ -122,7 +122,8 @@ candidates by pass rate and coverage.
 | --- | --- | --- | --- | --- |
 | E2E P1/1A/P2/P4/P5/P6/P7/P8/P11/P22 | ✅ | | | |
 | Comment classification | ✅ | width diagnostics | | |
-| Algorithm discovery | | | ◻ | |
+| E2E status model (Ok/OkSomeLost/Repeated/WrongSequence/DataIdError/DataLengthError) | ✅ | | | |
+| Algorithm discovery (`canvouch infer`, experimental) | ✅ | | | |
 | Resolved-config explain | | ✅ | | |
 | Config validation | | ✅ | | |
 | CLI result aggregation | | ✅ | | |

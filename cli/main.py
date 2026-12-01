@@ -13,6 +13,7 @@ from crc_checker.core.models import CRCParams
 from crc_checker.crc.presets import get_preset, get_validation, list_presets
 from crc_checker.dbc.parser import parse_dbc
 from crc_checker import __version__
+from cli.infer import infer_cmd
 from cli.output import (
     _exit_after_reports,
     _output_report,
@@ -203,6 +204,9 @@ def _echo_verbose_setup(setup, trace_paths: list[str], *, err: bool = False,
 @click.version_option(__version__, prog_name="canvouch")
 def cli():
     """CanVouch - DBC-aware CAN bus CRC/Rolling Counter verification tool."""
+
+
+cli.add_command(infer_cmd)
 
 
 @cli.command(cls=GroupedCommand)

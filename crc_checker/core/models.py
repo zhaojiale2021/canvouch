@@ -7,6 +7,10 @@ dependency direction stays one-way even as the modules evolve.
 
 from __future__ import annotations
 
+# CRCRange intentionally mirrors E2EProfile's layout field declarations;
+# the two dataclasses have different immutability/inheritance constraints.
+# pylint: disable=duplicate-code
+
 from dataclasses import dataclass, field
 
 VALID_RANGE_MODES = frozenset({
@@ -70,6 +74,17 @@ class CRCRange:
     # >= 0: index a per-message 16-byte DataIDList by the low nibble of this
     # payload byte (Profile 2 uses byte 1). -1 = use the rolling-counter signal.
     dataid_list_index_byte: int = -1
+    # E2E header field checks (bytes, relative to the header start).
+    # CRCRange mirrors E2EProfile.layout_range() as a flat dataclass so the
+    # verifier can copy it per frame without pulling in the profile table:
+    #   header_crc_offset  — CRC field offset inside the header (P04 = 8)
+    #   length_field       — (offset, size) of the transmitted length field
+    #   dataid_field       — (offset, size) of the transmitted DataID
+    #   dataid_nibble_offset — byte whose high nibble carries the DataID nibble
+    header_crc_offset: int = 0
+    length_field: tuple[int, int] | None = None
+    dataid_field: tuple[int, int] | None = None
+    dataid_nibble_offset: int = -1
     crc_byte_swap: bool = False  # True = byte-swap computed CRC before comparison (Profile 5)
 
     @classmethod

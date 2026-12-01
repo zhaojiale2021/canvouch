@@ -152,7 +152,9 @@ class TestSeries:
         assert [p[1] for p in series] == [0, 1, 15, 15, 15]
         assert [p[2] for p in series] == [True, True, False, False, False]
         assert series[2][3] == "INVALID"   # first 15
-        assert series[3][3] == "STALE"     # repeats are STALE per-frame
+        # Out-of-range repeats stay INVALID (they are not merely stale).
+        assert series[3][3] == "INVALID"
+        assert series[4][3] == "INVALID"
 
     def test_series_meta_carries_chart_config(self):
         """Bit length + max valid recorded at first occurrence."""

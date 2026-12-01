@@ -77,7 +77,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
         """Short verdict category ("STALE"/"RESET"/"INVALID"/"SKIP") from detail."""
         return detail.split(":", 1)[0] if detail else ""
 
-    def verify(self, frame: CanFrame, protection: MessageProtection) -> VerifyVerdict | None:  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+    def verify(self, frame: CanFrame, protection: MessageProtection) -> VerifyVerdict | None:  # pylint: disable=too-many-locals,too-many-branches,too-many-statements,too-many-return-statements
         """Verify rolling counter for a frame."""
         rc_signal = protection.rolling_counter_signal
         if rc_signal is None:
@@ -94,6 +94,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
         # counter must not widen its wrap limit — 255→0 would read as RESET.
         max_valid = protection.rc_max_valid if protection.rc_max_valid is not None else bit_max
         max_valid = min(max_valid, bit_max)
+        max_delta = protection.rc_max_delta or 1
 
         # Trend-chart metadata must be (re)written on every verify: each report
         # run calls reset_series(), which clears _series_meta while continuity
@@ -114,13 +115,15 @@ class RollingCounterVerifier(ProtectionAlgorithm):
             if is_pass:
                 detail = f"First occurrence — baseline set to {actual_value}{valid_note}"
                 category = ""
+                e2e_status = "Ok"
             else:
                 detail = (f"INVALID: value {actual_value} exceeds max valid "
                           f"{max_valid} (first occurrence)")
                 category = "INVALID"
+                e2e_status = "Invalid"
             self._series.setdefault(key, []).append(
                 (frame.timestamp, actual_value, is_pass, category))
-            return VerifyVerdict(
+            verdict = VerifyVerdict(
                 frame_id=frame.arbitration_id,
                 timestamp=frame.timestamp,
                 algorithm=self.algorithm_type,
@@ -135,32 +138,58 @@ class RollingCounterVerifier(ProtectionAlgorithm):
                 dataid=protection.dataid,
                 dataid_name=protection.dataid_name,
                 dataid_profile=protection.crc_profile,
+                e2e_status=e2e_status,
                 channel=frame.channel,
             )
+            if not is_pass:
+                # Open the episode so a counter stuck at an out-of-range value
+                # folds into one INVALID verdict instead of one per episode.
+                self._open_fail[key] = {"base": detail, "verdict": verdict,
+                                        "count": 1, "category": category}
+                return None
+            return verdict
 
         prev_value = self._state[key]
         expected_value = (prev_value + 1) if prev_value < max_valid else 0
+        span = max_valid + 1
+        delta = (actual_value - prev_value) % span
 
         # Determine verdict
         if actual_value == expected_value:
             is_pass = True
             detail = ""
+            e2e_status = "Ok"
+        elif actual_value > max_valid:
+            # Out-of-range is INVALID even when it repeats: a stuck 15 on a
+            # 0..14 counter must stay one INVALID episode, not become STALE.
+            is_pass = False
+            detail = f"INVALID: value {actual_value} exceeds max valid {max_valid}"
+            e2e_status = "Invalid"
         elif actual_value == prev_value:
             is_pass = False
             detail = (f"STALE: counter stuck at {actual_value} "
                       f"(expected {expected_value}, previous {prev_value})")
+            e2e_status = "Repeated"
+        elif 1 < delta <= max_delta:
+            # A small gap is an accepted E2E status, not corruption. With the
+            # default max_delta=1 this branch is unreachable (strict mode).
+            # Keep it before the RESET branch: a 32-bit wrap minus one lost
+            # frame (FFFFFFFE -> 0) is a two-step gap, not an unexpected reset.
+            is_pass = True
+            detail = (f"LOST: counter jumped from {prev_value} to {actual_value} "
+                      f"(gap of {delta}, allowed max_delta {max_delta})")
+            e2e_status = "OkSomeLost"
         elif actual_value == 0 and prev_value != max_valid:
             is_pass = False
             detail = (f"RESET: counter wrapped to 0 unexpectedly "
                       f"(previous was {prev_value}, expected {expected_value})")
-        elif actual_value > max_valid:
-            is_pass = False
-            detail = f"INVALID: value {actual_value} exceeds max valid {max_valid}"
+            e2e_status = "WrongSequence"
         else:
             is_pass = False
-            gap = (actual_value - prev_value - 1) % (max_valid + 1)  # pylint: disable=superfluous-parens
+            gap = (actual_value - prev_value - 1) % span  # pylint: disable=superfluous-parens
             detail = (f"SKIP: counter jumped from {prev_value} to {actual_value} "
                       f"(gap of {gap + 1}, expected {expected_value})")
+            e2e_status = "WrongSequence"
 
         # Update state
         self._state[key] = actual_value
@@ -186,21 +215,24 @@ class RollingCounterVerifier(ProtectionAlgorithm):
             dataid=protection.dataid,
             dataid_name=protection.dataid_name,
             dataid_profile=protection.crc_profile,
+            e2e_status=e2e_status,
             channel=frame.channel,
         )
         if not is_pass:
             episode = self._open_fail.get(key)
-            if episode is not None:
+            if episode is not None and episode["category"] == category:
                 episode["count"] += 1
                 folded = episode["verdict"]
                 folded.repeat_count = episode["count"]
                 folded.detail = (f"{episode['base']} · ×{episode['count']} "
                                  f"(until {frame.timestamp:.6f}s)")
                 return None
-            # Hold the first failure until the episode closes: the verdict is
-            # only emitted once its repeat_count/detail are final.
-            self._open_fail[key] = {"base": detail, "verdict": verdict, "count": 1}
-            return None
+            # A different failure category is a new episode: emit the previous
+            # one (it cannot grow any further) and hold this one.
+            closed = episode["verdict"] if episode is not None else None
+            self._open_fail[key] = {"base": detail, "verdict": verdict,
+                                    "count": 1, "category": category}
+            return [closed] if closed is not None else None
 
         episode = self._open_fail.pop(key, None)
         if episode is not None:

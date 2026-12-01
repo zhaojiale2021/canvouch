@@ -41,6 +41,7 @@ class MessageProtection:  # pylint: disable=too-many-instance-attributes
     checksum_comment: str = ""          # DBC comment of the checksum signal
     frame_protection_count: int = 1                            # How many protection groups
     rc_max_valid: int | None = None                            # Max RC before wrap
+    rc_max_delta: int | None = None                            # Max accepted counter jump
     dbc_source: str = ""                                       # Source DBC file name
 
 
@@ -123,10 +124,10 @@ class ProtectionMapOps:  # pylint: disable=protected-access
         """Drop protection groups listed in the skip config."""
         return sum(pm._apply_skip(entries) for pm in self._maps())
 
-    def apply_rc_config(self, max_valid=None):
-        """Apply the rolling-counter validity limit."""
+    def apply_rc_config(self, max_valid=None, max_delta=None):
+        """Apply rolling-counter validity/delta limits."""
         for pm in self._maps():
-            pm._apply_rc_config(max_valid)
+            pm._apply_rc_config(max_valid, max_delta)
 
 
 def _profile_counter_limit(profile, prot: MessageProtection):
@@ -170,6 +171,7 @@ def _apply_profile_layout(prot: MessageProtection, profile, fallback_range):
     prot.rc_max_valid = (
         _profile_counter_limit(profile, prot)
         if profile.counter_max_valid is not None else None)
+    prot.rc_max_delta = profile.max_delta_counter
 
 
 @dataclass
@@ -210,7 +212,7 @@ class DBCProtectionMap(ProtectionMapOps):
             for prot in prot_list:
                 prot.crc_params = params
 
-    def _apply_comment_classification(self, default_params=None,
+    def _apply_comment_classification(self, default_params=None,  # pylint: disable=too-many-statements
                                      fallback_range: CRCRange | None = None,
                                      profiles: dict | None = None) -> int:
         """Auto-classify checksum algorithms from DBC comments.
@@ -302,6 +304,9 @@ class DBCProtectionMap(ProtectionMapOps):
                         # restriction belongs in the global rc.max_valid,
                         # which is applied after classification.
                         prot.rc_max_valid = None
+                        # The delta limit came from the guessed profile too;
+                        # let the global rc.max_delta apply instead.
+                        prot.rc_max_delta = None
                 if algo == 'p01':
                     if profile_key_from_hint(prot.e2e_profile) != 'p01':
                         # Comment-only P01 (no profile table): apply the
@@ -578,6 +583,7 @@ class DBCProtectionMap(ProtectionMapOps):
                 prot.rc_max_valid = (
                     _profile_counter_limit(profile, prot)
                     if profile.counter_max_valid is not None else None)
+                prot.rc_max_delta = profile.max_delta_counter
                 profile_range = profile.to_range()
                 if profile_range is not None:
                     prot.crc_range = profile_range
@@ -742,19 +748,20 @@ class DBCProtectionMap(ProtectionMapOps):
                 del self.messages[frame_id]
         return removed
 
-    def _apply_rc_config(self, max_valid: int | None = None):
-        """Apply the legacy global RC limit to groups without a profile.
+    def _apply_rc_config(self, max_valid: int | None = None,
+                         max_delta: int | None = None):
+        """Apply the legacy global RC limits.
 
-        Profiles and comment classification own their counter semantics
-        (P01: 0..14, P05: full width). Letting the global knob overwrite them
-        capped a 16-bit P05 counter at 14 and made every real value INVALID.
+        ``max_valid`` only applies to groups without a profile (profiles own
+        their counter semantics, e.g. P01 0..14). ``max_delta`` applies to any
+        group whose profile did not set ``max_delta_counter`` explicitly.
         """
-        if max_valid is not None:
-            for prot_list in self.messages.values():
-                for prot in prot_list:
-                    if prot.e2e_profile:
-                        continue
+        for prot_list in self.messages.values():
+            for prot in prot_list:
+                if max_valid is not None and not prot.e2e_profile:
                     prot.rc_max_valid = max_valid
+                if max_delta is not None and prot.rc_max_delta is None:
+                    prot.rc_max_delta = max_delta
 
     def merge(self, other: "DBCProtectionMap") -> int:
         """Merge another DBCProtectionMap into this one.

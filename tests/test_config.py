@@ -55,6 +55,8 @@ class TestLoadConfigTypeValidation:
         ({"profiles": [1]}, "crc.profiles"),
         ({"profiles": {"p01": {"counter_max_valid": "bad"}}},
          "counter_max_valid"),
+        ({"profiles": {"p01": {"max_delta_counter": 0}}}, "max_delta_counter"),
+        ({"profiles": {"p04": {"length_field": [0, 0]}}}, "length_field"),
         ({"profiles": {"p99": {"crc_width": 8}}}, "preset"),
         ({"range_overrides": {"X": {"mode": []}}}, "mode"),
         ({"range_overrides": {"X": {"start_byte": "0"}}}, "start_byte"),
@@ -84,6 +86,7 @@ class TestLoadConfigTypeValidation:
         ({"dataid": {"mapping": [1]}}, "dataid.mapping"),
         ({"dataid": {"default": 0x10000}}, "dataid.default"),
         ({"range": {"mode": []}}, "range.mode"),
+        ({"rc": {"max_delta": 0}}, "rc.max_delta"),
     ])
     def test_other_section_types(self, tmp_path, section, needle):
         """Filter/signals/output/dataid option types are checked at load time."""
