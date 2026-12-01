@@ -232,7 +232,7 @@ class TestApplyProfiles:
         p8 = _prot(0x3BD, "CCU_ZCUL_HOD_1", "HOD_1_CRC", length=8)
         pm.messages = {0x193: [p16], 0x3BD: [p8]}
         assert pm.apply_profiles(MIXED_PROFILES, select_by_width=True) == 2
-        assert p16.crc_params.name == "CRC16/CCITT (E2E Profile 5)"
+        assert p16.crc_params.name == "CRC16/CCITT (E2E Profile 5/6)"
         assert p16.crc_range.dataid_position == "append"
         assert p16.crc_range.crc_byte_swap is True
         assert p8.crc_params.name == "CRC8/SAE-J1850-ZERO"
@@ -258,7 +258,7 @@ class TestApplyProfiles:
         prot = _prot(0x3BD, "CCU_ZCUL_HOD_1", "HOD_1_CRC", length=8, profile="Profile 5")
         pm.messages = {0x3BD: [prot]}
         pm.apply_profiles(MIXED_PROFILES, select_by_width=True)
-        assert prot.crc_params.name == "CRC16/CCITT (E2E Profile 5)"
+        assert prot.crc_params.name == "CRC16/CCITT (E2E Profile 5/6)"
 
     def test_groups_without_checksum_are_skipped(self):
         """RC-only groups keep the global settings."""
@@ -406,7 +406,7 @@ class TestProfileCommentClassification:
         pm.messages = {0x193: [prot]}
         pm.apply_profiles(MIXED_PROFILES, select_by_width=True)
         pm.apply_comment_classification(None)
-        assert prot.crc_params.name == "CRC16/CCITT (E2E Profile 5)"
+        assert prot.crc_params.name == "CRC16/CCITT (E2E Profile 5/6)"
 
     def test_profile1a_hint_still_wins(self):
         """The Profile 1A class is unchanged."""

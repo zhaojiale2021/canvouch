@@ -128,7 +128,7 @@ Server environment variables use the `CANVOUCH_` prefix (`CANVOUCH_DATA_DIR`, `C
 | When you need… | What it does |
 | --- | --- |
 | **Find protection signals automatically** | Prefix (`Checksum_*`, `CRC_*`) and suffix (`*_CRC`, `*_Counter`) naming, indexed E2E instances, sensor bus markers, block-counter exclusion — all driven by YAML regexes |
-| **Verify E2E profiles** | Profile 5 (CRC16/CCITT, DataID append, byte swap) and Profile 1/1A (CRC8/SAE-J1850-ZERO, DataID prepend, 4-bit counter) |
+| **Verify E2E profiles** | Profile 5 (CRC16/CCITT, DataID append, byte swap), Profile 1/1A BOTH/ALT/LOW/NIBBLE (CRC8/SAE-J1850-ZERO), Profile 2 (CRC8/H2F, 16-byte DataIDList indexed by counter), Profile 4 (CRC32/AUTOSAR, explicit DataID), Profile 6 (CRC16/CCITT, DataID append hi/lo), Profile 7 (CRC64/AUTOSAR, explicit 32-bit DataID), Profile 8 (CRC32/AUTOSAR, explicit 4/4/4/4 header) and Profile 11 BOTH/NIBBLE; Profile 22 (CRC8/H2F + DataIDList); other profile numbers are skipped rather than guessed |
 | **Non-CRC checksums** | SUM8, SUM8/XOR-FF, XOR8/SEED, selected per message from DBC comments |
 | **Many trace formats** | BLF, ASC, MF4/MDF4, TRC, CSV, LOG and SQLite via python-can (MF4/MDF4 via the `python-can[mf4]` extra) |
 | **Big traces** | Streaming verification, cached CRC engines, decimated RC trend charts, report size guard |
@@ -145,13 +145,13 @@ unit-tested against known-answer vectors, but **not verified with real data** �
 
 | Preset | Use | Status |
 | --- | --- | --- |
-| `CRC16/CCITT` | AUTOSAR E2E Profile 5 | ✅ verified with real data |
-| `CRC8/SAE-J1850-ZERO` | AUTOSAR E2E Profile 1 / 1A | ✅ verified with real data |
+| `CRC16/CCITT` | AUTOSAR E2E Profile 5 / 6 | ✅ verified with real data (P5) |
+| `CRC8/SAE-J1850-ZERO` | AUTOSAR E2E Profile 1 / 1A / 11 (BOTH/ALT/LOW/NIBBLE) | ✅ verified with real data |
 | `CRC8/SAE-J1850` | DBC-comment checksums | ✅ verified with real data |
 | `SUM8/XOR-FF` | sum of bytes `& 0xFF`, then `XOR 0xFF` | ✅ verified with real data |
 | `XOR8/SEED` | byte-wise XOR with a constant seed | ✅ verified with real data |
 | `SUM8` | plain additive sum `& 0xFF` | ✅ verified (wider variants unverified) |
-| `CRC8/AUTOSAR`, `CRC8/H2F`, `CRC16/ARC`, `CRC16/MODBUS`, `CRC32/AUTOSAR`, `CRC32/ETHERNET`, `XOR8` | — | ⚠️ not verified with real data |
+| `CRC32/AUTOSAR`, `CRC8/AUTOSAR`, `CRC8/H2F`, `CRC16/ARC`, `CRC16/MODBUS`, `CRC32/ETHERNET`, `CRC64/AUTOSAR`, `XOR8` | — | ⚠️ not verified with real data |
 
 Details and promotion checklist: [docs/supported-algorithms.md](docs/supported-algorithms.md).
 
@@ -210,7 +210,8 @@ main sections:
 | | `byte_swap` | Swap computed CRC bytes (Profile 5) |
 | | `auto_classify` | Pick the algorithm per message from DBC comments |
 | | `profile_by_width` | 2-byte CRC → Profile 5, 1-byte → Profile 1 |
-| | `profiles` | Per-profile overrides (algorithm, DataID layout, range, counter max) |
+| | `profiles` | Per-profile overrides (algorithm, DataID layout/mode, range, counter max) |
+| | `dataid_lists` | Profile 2/22: per-message 16-byte DataIDList (array or hex string) |
 | | `range_overrides` / `skip` | Per-message range / unverified signals |
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
 | | `start_byte` / `end_byte` | Range for `custom_range` (`-1` = end of payload) |

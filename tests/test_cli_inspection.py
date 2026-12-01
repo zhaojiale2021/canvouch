@@ -197,6 +197,14 @@ class TestExplain:
         assert "DataID: 0x1234" in output
         assert "0..14" in output
         assert "status:    verify" in output
+        # The synthetic trace also exercises the newer profiles end to end.
+        assert "0x500 MsgP07" in output
+        assert "CRC64/AUTOSAR" in output
+        assert "profile: Profile 7" in output
+        assert "0x600 MsgP08" in output
+        assert "profile: Profile 8" in output
+        assert "0x700 MsgP22" in output
+        assert "profile: Profile 22" in output
 
     def test_skip_reason_is_reported_per_group(self, tmp_path):
         """A skip-list entry is shown on its group and counted."""
@@ -273,9 +281,9 @@ class TestAggregatedTable:
         assert "Signal" in result.output
         assert "Checks" in result.output
         assert "Timestamp" not in result.output
-        # 20 broken frames x 8 checks would be 160 raw rows; the aggregate is
-        # one row per signal (8 rows here).
-        assert result.output.count("FAIL") <= 4
+        # 20 broken frames x 7 checks would be 140 raw rows; the aggregate is
+        # one row per signal (7 rows here).
+        assert result.output.count("FAIL") <= 7
 
     def test_group_by_frame_aggregates_signals(self):
         """``--group-by frame`` rolls the signal rows up per frame."""

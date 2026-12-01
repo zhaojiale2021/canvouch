@@ -44,7 +44,7 @@ PRESETS: dict[str, CRCParams] = {
     "CRC16/CCITT": CRCParams(
         width=16, polynomial=0x1021, initial_value=0xFFFF,
         final_xor=0x0000, reflect_in=False, reflect_out=False,
-        name="CRC16/CCITT (E2E Profile 5)",
+        name="CRC16/CCITT (E2E Profile 5/6)",
     ),
     "CRC32/AUTOSAR": CRCParams(
         width=32, polynomial=0xF4ACFB13, initial_value=0xFFFFFFFF,
@@ -55,6 +55,13 @@ PRESETS: dict[str, CRCParams] = {
         width=32, polynomial=0x04C11DB7, initial_value=0xFFFFFFFF,
         final_xor=0xFFFFFFFF, reflect_in=True, reflect_out=True,
         name="CRC32/ETHERNET",
+    ),
+    # AUTOSAR Crc_CalculateCRC64 (CRC-64/XZ parameters), used by E2E Profile 7.
+    "CRC64/AUTOSAR": CRCParams(
+        width=64, polynomial=0x42F0E1EBA9EA3693,
+        initial_value=0xFFFFFFFFFFFFFFFF, final_xor=0xFFFFFFFFFFFFFFFF,
+        reflect_in=True, reflect_out=True,
+        name="CRC64/AUTOSAR",
     ),
     "XOR8": CRCParams(
         width=8, polynomial=0x00, initial_value=0x00,
@@ -101,6 +108,11 @@ VALIDATION: dict[str, tuple[str, str]] = {
     "CRC16/CCITT": ("validated", "captured CAN traces, E2E Profile 5"),
     "CRC32/AUTOSAR": ("unverified", "no captured trace in this repository"),
     "CRC32/ETHERNET": ("unverified", "no captured trace in this repository"),
+    "CRC64/AUTOSAR": (
+        "unverified",
+        "AUTOSAR reference vectors only (CRC-64/XZ parameters, check "
+        "0x995DC9BBDF1939FA); no captured trace in this repository",
+    ),
     "XOR8": ("unverified", "no captured trace in this repository"),
     "SUM8": ("validated", "plain additive sum verified; wider variants unverified"),
     "SUM8/XOR-FF": ("validated", "captured CAN traces"),

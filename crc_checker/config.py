@@ -38,6 +38,11 @@ from crc_checker.core.models import CRCParams, CRCRange, VALID_RANGE_MODES
 from crc_checker.file_types import TRACE_EXTENSIONS
 from crc_checker.crc.presets import get_preset
 from crc_checker.crc.custom import parse_custom_crc
+from crc_checker.crc.diagnostics import (
+    drop_list_profiles_without_list,
+    parse_dataid_list,
+    warn_crc_width_mismatches,
+)
 from crc_checker.crc.profiles import load_profiles
 from crc_checker.dataid.parser import (
     DataIDMap,
@@ -82,6 +87,7 @@ class RunConfig:
     crc_profiles: dict = field(default_factory=dict)  # profile key → field overrides
     crc_profile_by_width: bool = False          # select profile from CRC signal width
     crc_range_overrides: dict = field(default_factory=dict)  # frame/signal → range dict
+    crc_dataid_lists: dict = field(default_factory=dict)  # frame/signal → 16-byte P02 DataIDList
     crc_skip: list = field(default_factory=list)  # frame ids/names/signals to skip
     range_mode: str = "exclude_crc"             # full_payload | exclude_crc | custom_range
     range_start: int = 0
@@ -371,33 +377,6 @@ class RunConfig:
         )
 
 
-def _warn_crc_width_mismatches(cfg: "RunConfig", protection_map) -> None:
-    """Warn when a CRC preset's width differs from the DBC signal width.
-
-    A 16-bit ``*_CRC`` signal checked with an 8-bit preset fails on every
-    frame, and the table shows only ``expected 0x65, got 0x93AB`` — easy to
-    mistake for a firmware bug. ``crc.profile_by_width`` / ``crc.profiles``
-    are the supported way to pick the algorithm per message.
-    """
-    reported: set[tuple[str, str, int, int]] = set()
-    for protections in protection_map.messages.values():
-        for protection in protections:
-            signal = protection.checksum_signal
-            params = protection.crc_params
-            if signal is None or params is None or params.checksum_type != "crc":
-                continue
-            if signal.length == params.width:
-                continue
-            key = (protection.frame_name, signal.name, params.width, signal.length)
-            if key in reported:
-                continue
-            reported.add(key)
-            cfg.warnings.append(
-                f"{protection.frame_name}.{signal.name}: DBC signal is "
-                f"{signal.length} bits but {params.name} is {params.width} bits "
-                "(use crc.profiles / crc.overrides to pick the right algorithm)")
-
-
 def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     """Apply every CRC-related section of a RunConfig to a protection map.
 
@@ -406,19 +385,22 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
 
     1. global params + range (the baseline for every group),
     2. E2E profiles (per-group algorithm/range/DataID layout),
-    3. skip list (signals that only look protected),
-    4. DBC-comment auto-classification,
-    5. per-message range overrides, then explicit per-message overrides.
+    3. per-message DataIDLists (Profile 2),
+    4. skip list (signals that only look protected),
+    5. DBC-comment auto-classification,
+    6. per-message range overrides, then explicit per-message overrides,
+    7. drop Profile-2 checksums that still have no DataIDList.
 
     Range overrides run after auto-classification so an explicit user range
     always wins over the global range that a reclassified group falls back to.
 
     Returns:
-        Counts per step, for verbose logging (keys: profiles, range_overrides,
-        skip, auto_classify, overrides).
+        Counts per step, for verbose logging (keys: profiles, dataid_lists,
+        dataid_list_dropped, range_overrides, skip, auto_classify, overrides).
     """
-    counts = {"profiles": 0, "range_overrides": 0, "skip": 0,
-              "auto_classify": 0, "overrides": 0}
+    counts = {"profiles": 0, "dataid_lists": 0, "dataid_list_dropped": 0,
+              "range_overrides": 0, "skip": 0, "auto_classify": 0,
+              "overrides": 0}
 
     crc_params = cfg.build_crc_params()
     if crc_params:
@@ -444,6 +426,15 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
         counts["auto_classify"] = protection_map.apply_comment_classification(
             crc_params, fallback_range=global_range, profiles=profiles)
 
+    # After classification, so lists only land on P02/P22 groups (a message
+    # may carry several E2E instances with different profiles).
+    if cfg.crc_dataid_lists:
+        parsed_lists = {
+            key: parse_dataid_list(value)
+            for key, value in cfg.crc_dataid_lists.items()
+        }
+        counts["dataid_lists"] = protection_map.apply_dataid_lists(parsed_lists)
+
     if cfg.crc_range_overrides:
         counts["range_overrides"] = protection_map.apply_range_overrides(
             cfg.crc_range_overrides)
@@ -452,10 +443,13 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     if cfg.crc_overrides:
         counts["overrides"] = protection_map.apply_crc_overrides(cfg.crc_overrides)
 
+    counts["dataid_list_dropped"] = drop_list_profiles_without_list(
+        cfg.warnings, protection_map)
+
     if cfg.rc_max_valid is not None:
         protection_map.apply_rc_config(max_valid=cfg.rc_max_valid)
 
-    _warn_crc_width_mismatches(cfg, protection_map)
+    warn_crc_width_mismatches(cfg.warnings, protection_map)
 
     return counts
 
@@ -483,12 +477,15 @@ CONFIG_SCHEMA_DOC = """
     //   "ICM_5": "SUM8/XOR-FF"         // names, applied after auto_classify
     // },
     // "profile_by_width": true,        // E2E profile from the CRC signal width
-    //                                   // (2 bytes -> Profile 5, 1 -> Profile 1)
+    //                                   // (2 bytes -> Profile 5, 1 -> Profile 1;
+    //                                   // P2/P4/P6/P7/P8/P11/P22 need a comment or
+    //                                   // crc.profiles key)
     // "profiles": {                    // per-profile overrides; unlisted fields keep
     //   "p01": {                       // the built-in value
     //     "preset": "CRC8/SAE-J1850-ZERO",   // CRC preset name
     //     "dataid_position": "prepend",      // append | prepend
     //     "dataid_byte_order": "lo_hi",      // lo_hi | hi_lo
+    //     "dataid_in_crc": true,             // false = DataID is an explicit field (P4)
     //     "byte_swap": false,                // swap computed CRC bytes
     //     "counter_max_valid": 14,           // RC valid range 0..14 (15 = invalid)
     //     "range": { "mode": "custom_range", // "" (inherit config range) |
@@ -501,6 +498,11 @@ CONFIG_SCHEMA_DOC = """
     //   "CCU_1_CRC_2": {               // second E2E instance of one message
     //     "mode": "custom_range", "start_byte": 13, "end_byte": 32
     //   }
+    // },
+    // "dataid_lists": {                // Profile 2/22 only: 16 bytes, indexed by
+    //   "Msg_P02": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    //                                   // the counter low nibble; a hex string
+    //                                   // "000102...0f" is accepted too
     // },
     // "skip": ["SYNC_FC_CRC"],         // frame ids/names/signals left unverified
     // OR custom:
@@ -580,7 +582,8 @@ _TOP_LEVEL_KEYS = {
 _SECTION_KEYS = {
     "crc": {
         "preset", "custom", "byte_swap", "auto_classify", "overrides",
-        "profiles", "profile_by_width", "range_overrides", "skip",
+        "profiles", "profile_by_width", "range_overrides", "dataid_lists",
+        "skip",
     },
     "range": {"mode", "start_byte", "end_byte"},
     "dataid": {
@@ -727,6 +730,14 @@ def load_config(config_path: str) -> RunConfig:
         # Per-message CRC range overrides (frame id/name/signal → range dict).
         cfg.crc_range_overrides = crc.get("range_overrides") or {}
         _optional_type(cfg.crc_range_overrides, dict, "crc.range_overrides")
+        # Per-message 16-byte DataIDLists for Profile 2 (frame id/name/signal).
+        cfg.crc_dataid_lists = crc.get("dataid_lists") or {}
+        _optional_type(cfg.crc_dataid_lists, dict, "crc.dataid_lists")
+        for key, value in cfg.crc_dataid_lists.items():
+            try:
+                parse_dataid_list(value)
+            except ValueError as exc:
+                raise ValueError(f"crc.dataid_lists[{key!r}]: {exc}") from exc
         # Protection groups to leave unverified (frame ids/names/signal names).
         cfg.crc_skip = crc.get("skip") or []
         _optional_type(cfg.crc_skip, list, "crc.skip")
@@ -927,15 +938,22 @@ def generate_example_config(output_path: str):
             "profile_by_width": False,
             "_profiles_comment": (
                 "Optional per-profile overrides; unlisted fields keep the built-in value. "
-                "Profile keys: p01 (Profile 1: CRC8/SAE-J1850-ZERO, DataID prepend, "
-                "counter 0..14), p05 (Profile 5: CRC16/CCITT, DataID append, byte_swap, "
-                "range 0..56). Example: "
-                "{\"p01\": {\"preset\": \"CRC8/SAE-J1850-ZERO\", "
+                "Profile keys: p01/p01a/p01l/p01n (Profile 1 BOTH/ALT/LOW/NIBBLE), "
+                "p02 (Profile 2, needs dataid_lists), p04 (Profile 4), p05 (Profile 5), "
+                "p06 (Profile 6), p07 (Profile 7, CRC64), p08 (Profile 8), "
+                "p11/p11n (Profile 11 BOTH/NIBBLE), p22 (Profile 22, needs dataid_lists). "
+                "Example: {\"p01\": {\"preset\": \"CRC8/SAE-J1850-ZERO\", "
                 "\"dataid_position\": \"prepend\", \"byte_swap\": false, "
                 "\"counter_max_valid\": 14, "
                 "\"range\": {\"mode\": \"custom_range\", \"start_byte\": 0, \"end_byte\": -1}}}"
             ),
             "profiles": {},
+            "_dataid_lists_comment": (
+                "Profile 2/22 only: a 16-byte DataIDList per message, indexed by the "
+                "counter low nibble. Example: "
+                "{\"Msg_P02\": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]}"
+            ),
+            "dataid_lists": {},
             "_range_overrides_comment": (
                 "Per-message/signal CRC range, keyed by frame id/name or checksum signal "
                 "name. Example: {\"CCU_1_CRC_2\": {\"mode\": \"custom_range\", "

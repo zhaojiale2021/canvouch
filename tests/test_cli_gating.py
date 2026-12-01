@@ -134,7 +134,7 @@ class TestSummaries:
         assert result.exit_code == 0, result.output
         assert f"HTML: {report}" in result.output
         assert "SUMMARY:" in result.output
-        assert "320 passed" in result.output
+        assert "560 passed" in result.output
 
     def test_only_failures_on_clean_trace_still_summarises(self, tmp_path):
         """No failures is not the same as no results."""

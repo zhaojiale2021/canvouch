@@ -54,7 +54,29 @@ BO_ 1024 MsgDelta: 8 ECU_A
  SG_ Delta_Counter : 15|4@0+ (1,0) [0|15] "" ECU_B
  SG_ DeltaPayload : 23|8@0+ (1,0) [0|255] "" ECU_B
 
+BO_ 1280 MsgP07: 24 ECU_A
+ SG_ P07_CRC : 7|64@0+ (1,0) [0|0] "" ECU_B
+ SG_ P07_Length : 71|32@0+ (1,0) [0|0] "" ECU_B
+ SG_ P07_Counter : 103|32@0+ (1,0) [0|0] "" ECU_B
+ SG_ P07_DataID : 135|32@0+ (1,0) [0|0] "" ECU_B
+ SG_ P07Payload : 167|8@0+ (1,0) [0|255] "" ECU_B
+
+BO_ 1536 MsgP08: 20 ECU_A
+ SG_ P08_CRC : 7|32@0+ (1,0) [0|0] "" ECU_B
+ SG_ P08_Length : 39|32@0+ (1,0) [0|0] "" ECU_B
+ SG_ P08_Counter : 71|32@0+ (1,0) [0|0] "" ECU_B
+ SG_ P08_DataID : 103|32@0+ (1,0) [0|0] "" ECU_B
+ SG_ P08Payload : 135|8@0+ (1,0) [0|255] "" ECU_B
+
+BO_ 1792 MsgP22: 8 ECU_A
+ SG_ P22_CRC : 7|8@0+ (1,0) [0|255] "" ECU_B
+ SG_ P22_Counter : 11|4@0+ (1,0) [0|15] "" ECU_B
+ SG_ P22Payload : 23|8@0+ (1,0) [0|255] "" ECU_B
+
 CM_ SG_ 256 Checksum_Alpha "E2E Profile 1A CRC";
 CM_ SG_ 512 Beta_CRC "E2E Profile 5 CRC";
 CM_ SG_ 768 Gamma_Checksum "Checksum = ((Byte0+Byte1+Byte2+Byte3+Byte4+Byte5+Byte6) AND 0xFF) XOR 0xFF";
 CM_ SG_ 1024 Delta_CRC "CRC (SAE J1850 CRC-8)";
+CM_ SG_ 1280 P07_CRC "E2E Profile 7 CRC";
+CM_ SG_ 1536 P08_CRC "E2E Profile 8 CRC";
+CM_ SG_ 1792 P22_CRC "E2E Profile 22 CRC";

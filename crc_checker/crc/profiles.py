@@ -1,20 +1,37 @@
 """AUTOSAR E2E profile definitions — per-group CRC algorithm, range and DataID layout.
 
-One bus can mix two E2E profiles (selected per message):
+One bus can mix several E2E profiles (selected per message):
 
 * Profile 5 — 16-bit CRC16/CCITT, DataID appended little-endian, protect
   ``min(frame_len, 56)`` bytes (CAN FD 64 B frames protect bytes 0..55).
 * Profile 1 — 8-bit CRC8/SAE-J1850-ZERO (poly 0x1D, init 0x00, no final
   XOR — the AUTOSAR "zero" variant), DataID prepended little-endian,
-  CRC in the first byte of the protected view.
+  CRC in the first byte of the protected view. ``p01`` is DATAID_BOTH;
+  ``p01a``/``p01l``/``p01n`` are ALT/LOW/NIBBLE.
+* Profile 2 — 8-bit CRC8/H2F over ``counter | payload``, appending
+  ``DataIDList[counter]``. The 16-byte list is per message (``crc.dataid_lists``).
+* Profile 4 — 32-bit CRC32/AUTOSAR over ``length | counter | DataID |
+  payload``; the DataID is an explicit header field, so it is not injected.
+* Profile 6 — 16-bit CRC16/CCITT over ``length | counter | payload`` with the
+  DataID appended high byte first.
+* Profile 7 — 64-bit CRC64/AUTOSAR over ``length(4) | counter(4) | DataID(4) |
+  payload`` with an explicit DataID.
+* Profile 8 — 32-bit CRC32/AUTOSAR over the same 4/4/4/4 header layout.
+* Profile 22 — 8-bit CRC8/H2F like Profile 2, with DataIDList[counter] and
+  support for a non-zero E2E offset.
+* Profile 11 — 8-bit CRC8/SAE-J1850-ZERO like Profile 1, with a 4-bit counter
+  in the low nibble of byte 1. ``p11`` is DATAID_BOTH; ``p11n`` is
+  DATAID_NIBBLE (high DataID nibble travels in byte 1).
 
-The profile can also be picked from the **CRC signal width** (2 bytes → P05,
-1 byte → P01) instead of the DBC comment; this matches common AUTOSAR
-implementations that select the profile from the CRC field size.
+The profile can also be picked from the **CRC signal width** (16 bits → P05,
+8 bits → P01) instead of the DBC comment; this matches common AUTOSAR
+implementations that select the profile from the CRC field size. Profiles
+4/6/11 are never guessed from the width — there is no unambiguous mapping —
+so they require an explicit DBC comment or DataID hint.
 
 Profiles are applied per protection group (``DBCProtectionMap.apply_profiles``)
-so a project can mix P05 and P01 messages, and so the DataID position can
-differ per group (append for P05, prepend for P01) — something a single global
+so a project can mix profiles, and so the DataID position can differ per group
+(append for P05/P06, prepend for P01/P11) — something a single global
 ``dataid.position`` in the JSON config cannot express.
 """
 
@@ -39,8 +56,11 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
     name: str
     preset: str                     # CRC preset name
     crc_width: int = 16             # CRC signal width in bits (profile selection)
-    dataid_position: str = "append"    # "append" (P05) | "prepend" (P01)
+    dataid_position: str = "append"    # "append" (P05/P06) | "prepend" (P01/P11)
     dataid_byte_order: str = "lo_hi"   # "lo_hi" | "hi_lo"
+    dataid_mode: str = ""              # "" legacy | both | low (P02) | alt (P01) | nibble (P11)
+    dataid_in_crc: bool = True         # False = DataID is an explicit payload field (P04)
+    dataid_list_index_byte: int = -1   # P02: DataIDList index = low nibble of this byte
     byte_swap: bool = False            # swap computed CRC bytes before compare
     range_mode: str = ""               # "" = inherit | exclude_crc | custom_range
     range_start: int = 0
@@ -58,13 +78,29 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
         """Explicit CRC range for this profile (None = inherit the config range)."""
         if not self.range_mode:
             return None
-        dataid_layout = {
+        return CRCRange(mode=self.range_mode, start_byte=self.range_start,
+                        end_byte=self.range_end, **self._dataid_layout())
+
+    def layout_range(self, base: CRCRange | None = None) -> CRCRange:
+        """This profile's range, or its DataID layout applied to ``base``.
+
+        Used when a profile inherits the global configured range.
+        """
+        explicit = self.to_range()
+        if explicit is not None:
+            return explicit
+        return replace(base or CRCRange(), **self._dataid_layout())
+
+    def _dataid_layout(self) -> dict:
+        """DataID/layout fields copied onto a CRCRange."""
+        return {
             "dataid_position": self.dataid_position,
             "dataid_byte_order": self.dataid_byte_order,
+            "dataid_mode": self.dataid_mode,
+            "dataid_in_crc": self.dataid_in_crc,
+            "dataid_list_index_byte": self.dataid_list_index_byte,
             "crc_byte_swap": self.byte_swap,
         }
-        return CRCRange(mode=self.range_mode, start_byte=self.range_start,
-                        end_byte=self.range_end, **dataid_layout)
 
 
 # Field names accepted in a profile override (validated by load_profiles).
@@ -72,11 +108,13 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
 _PROFILE_FIELDS = frozenset(
     f.name for f in fields(E2EProfile) if not f.name.startswith("_"))
 
-_INT_PROFILE_FIELDS = frozenset({"crc_width", "range_start", "range_end"})
-_BOOL_PROFILE_FIELDS = frozenset({"byte_swap"})
+_INT_PROFILE_FIELDS = frozenset({"crc_width", "range_start", "range_end",
+                                 "dataid_list_index_byte"})
+_BOOL_PROFILE_FIELDS = frozenset({"byte_swap", "dataid_in_crc"})
 _ENUM_PROFILE_FIELDS = {
     "dataid_position": ("append", "prepend"),
     "dataid_byte_order": ("lo_hi", "hi_lo"),
+    "dataid_mode": ("", "both", "low", "alt", "nibble"),
     "range_mode": ("", "exclude_crc", "custom_range", "segment", "full_payload"),
 }
 
@@ -89,7 +127,7 @@ def _validate_profile_value(key: str, field_name: str, value) -> None:
             raise ValueError(f"{label} must be an integer")
         if field_name in ("range_start",) and value < 0:
             raise ValueError(f"{label} must be >= 0")
-        if field_name == "range_end" and value < -1:
+        if field_name in ("range_end", "dataid_list_index_byte") and value < -1:
             raise ValueError(f"{label} must be >= -1")
         if field_name == "crc_width" and value <= 0:
             raise ValueError(f"{label} must be > 0")
@@ -114,18 +152,103 @@ def _validate_profile_value(key: str, field_name: str, value) -> None:
 
 # Built-in profiles. "Profile 1A" is CRC8/SAE-J1850-ZERO with a prepended
 # DataID; Profile 5 is CRC16/CCITT with the DataID appended and a 0..56 byte
-# segment.
+# segment. Profiles 4/6/11 follow the AUTOSAR layouts verified against the
+# reference vectors in tests/test_e2e_reference_vectors.py.
 BUILTIN_PROFILES: dict[str, E2EProfile] = {
     "p01": E2EProfile(
         key="p01", name="Profile 1", preset="CRC8/SAE-J1850-ZERO", crc_width=8,
-        dataid_position="prepend", byte_swap=False,
+        dataid_position="prepend", dataid_mode="both", byte_swap=False,
         # AUTOSAR P01: 4-bit counter, 0..14 valid — 15 means "invalid"
         counter_max_valid=14,
     ),
+    "p01a": E2EProfile(
+        key="p01a", name="Profile 1 (ALT)", preset="CRC8/SAE-J1850-ZERO",
+        crc_width=8,
+        # DATAID_ALT: the low byte on even counters, the high byte on odd ones.
+        dataid_position="prepend", dataid_mode="alt", byte_swap=False,
+        counter_max_valid=14,
+    ),
+    "p01l": E2EProfile(
+        key="p01l", name="Profile 1 (LOW)", preset="CRC8/SAE-J1850-ZERO",
+        crc_width=8, dataid_position="prepend", dataid_mode="low",
+        byte_swap=False, counter_max_valid=14,
+    ),
+    "p01n": E2EProfile(
+        key="p01n", name="Profile 1 (nibble)", preset="CRC8/SAE-J1850-ZERO",
+        crc_width=8,
+        # DATAID_NIBBLE: low byte + zero high byte in the CRC; the high nibble
+        # travels in payload byte 1.
+        dataid_position="prepend", dataid_mode="nibble", byte_swap=False,
+        counter_max_valid=14,
+    ),
+    "p02": E2EProfile(
+        key="p02", name="Profile 2", preset="CRC8/H2F", crc_width=8,
+        # Header: CRC(1) | counter low nibble + payload. The CRC covers byte 1
+        # onwards and appends DataIDList[counter] (one byte). The list is
+        # supplied per message through crc.dataid_lists; the counter is the low
+        # nibble of byte 1 (the DBC RC signal, when present, is not needed).
+        dataid_position="append", dataid_mode="low", dataid_list_index_byte=1,
+        byte_swap=False, range_mode="custom_range", range_start=0, range_end=-1,
+    ),
+    "p04": E2EProfile(
+        key="p04", name="Profile 4", preset="CRC32/AUTOSAR", crc_width=32,
+        # Header layout: length(2) | counter(2) | DataID(4) | CRC(4).
+        # The DataID is transmitted, so it must not be injected a second time;
+        # it is covered by the range like every other payload byte.
+        dataid_position="prepend", dataid_in_crc=False, byte_swap=False,
+        range_mode="custom_range", range_start=0, range_end=-1,
+    ),
     "p05": E2EProfile(
         key="p05", name="Profile 5", preset="CRC16/CCITT", crc_width=16,
-        dataid_position="append", byte_swap=True,
+        dataid_position="append", dataid_mode="both", byte_swap=True,
         range_mode="custom_range", range_start=0, range_end=56,
+    ),
+    "p06": E2EProfile(
+        key="p06", name="Profile 6", preset="CRC16/CCITT", crc_width=16,
+        # Header layout: CRC(2) | length(2) | counter(1); the CRC covers the
+        # length field onwards. The range starts at byte 0 and lets the CRC
+        # field exclusion do the skipping, so a non-zero E2E offset (header
+        # not at byte 0) still covers the bytes before the CRC correctly.
+        dataid_position="append", dataid_byte_order="hi_lo",
+        dataid_mode="both", byte_swap=False,
+        range_mode="custom_range", range_start=0, range_end=-1,
+    ),
+    "p07": E2EProfile(
+        key="p07", name="Profile 7", preset="CRC64/AUTOSAR", crc_width=64,
+        # Header layout: CRC(8) | length(4) | counter(4) | DataID(4).
+        # DataID is transmitted explicitly, like Profile 4.
+        dataid_position="prepend", dataid_in_crc=False, byte_swap=False,
+        range_mode="custom_range", range_start=0, range_end=-1,
+    ),
+    "p08": E2EProfile(
+        key="p08", name="Profile 8", preset="CRC32/AUTOSAR", crc_width=32,
+        # Header layout: CRC(4) | length(4) | counter(4) | DataID(4).
+        # DataID is explicit; a 32-bit counter carries the sequence.
+        dataid_position="prepend", dataid_in_crc=False, byte_swap=False,
+        range_mode="custom_range", range_start=0, range_end=-1,
+    ),
+    "p11": E2EProfile(
+        key="p11", name="Profile 11", preset="CRC8/SAE-J1850-ZERO", crc_width=8,
+        # CRC in byte 0, counter low nibble of byte 1, implicit DataID
+        # prepended (DATAID_BOTH). Counter 15 is invalid (0..14), as in P01.
+        dataid_position="prepend", dataid_mode="both", byte_swap=False,
+        counter_max_valid=14,
+    ),
+    "p11n": E2EProfile(
+        key="p11n", name="Profile 11 (nibble)", preset="CRC8/SAE-J1850-ZERO",
+        crc_width=8,
+        # DATAID_NIBBLE: CRC input starts with the DataID low byte and a zero
+        # high byte; the DataID high nibble travels in payload byte 1 and is
+        # covered by the range. Counter is still the low nibble of byte 1.
+        dataid_position="prepend", dataid_mode="nibble", byte_swap=False,
+        counter_max_valid=14,
+    ),
+    "p22": E2EProfile(
+        key="p22", name="Profile 22", preset="CRC8/H2F", crc_width=8,
+        # Header: CRC(1) | counter low nibble + payload, like Profile 2 but
+        # with DataIDList[counter] and support for a non-zero E2E offset.
+        dataid_position="append", dataid_mode="low", dataid_list_index_byte=1,
+        byte_swap=False, range_mode="custom_range", range_start=0, range_end=-1,
     ),
 }
 
@@ -144,18 +267,45 @@ _RANGE_FIELDS = {
 }
 
 
-def profile_key_from_hint(hint: str) -> str | None:
-    """Map a profile hint string to a profile key ("Profile 1A" → "p01")."""
-    if not hint:
+def profile_number(text: str) -> int | None:
+    """Extract the E2E profile number from a hint/comment ("Profile 11" → 11)."""
+    match = _PROFILE_NUMBER.search(text or '')
+    return int(match.group(1)) if match else None
+
+
+def has_dataid_mode(text: str, mode: str) -> bool:
+    """True for ALT/LOW/NIBBLE as a standalone token ("DATAID_ALT" counts)."""
+    return re.search(rf'(?<![A-Z]){mode}(?![A-Z])', text.upper()) is not None
+
+
+def profile_key_from_hint(hint: str) -> str | None:  # pylint: disable=too-many-return-statements
+    """Map a profile hint string to a profile key ("Profile 1A" → "p01").
+
+    DataID modes select their variants: ``ALT``/``LOW``/``NIBBLE`` map P01 to
+    ``p01a``/``p01l``/``p01n``, and ``NIBBLE`` maps P11 to ``p11n``.
+    """
+    number = profile_number(hint)
+    if number is None:
         return None
-    match = _PROFILE_NUMBER.search(hint)
-    if not match:
-        return None
-    return f"p{int(match.group(1)):02d}"
+    key = f"p{number:02d}"
+    if number == 1:
+        if has_dataid_mode(hint, 'NIBBLE'):
+            return 'p01n'
+        if has_dataid_mode(hint, 'ALT'):
+            return 'p01a'
+        if has_dataid_mode(hint, 'LOW'):
+            return 'p01l'
+    elif number == 11 and has_dataid_mode(hint, 'NIBBLE'):
+        return 'p11n'
+    return key
 
 
 def profile_key_from_width(width: int) -> str | None:
-    """Map a CRC signal width in bits to a profile key (16 → "p05", 8 → "p01")."""
+    """Map a CRC signal width in bits to a legacy profile key (16 → "p05", 8 → "p01").
+
+    Only the two width-unambiguous legacy profiles are guessed. Profiles
+    2/4/6/7/8/11/22 share widths with them, so they always need an explicit hint.
+    """
     return {8: "p01", 16: "p05"}.get(width)
 
 
