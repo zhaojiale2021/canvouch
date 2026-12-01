@@ -18,18 +18,18 @@ data. `canvouch presets` prints the same status.
 
 ## E2E profile coverage
 
-| Profile | CRC | Layout | Validation |
-|---------|-----|--------|------------|
-| 1 / 1A | CRC8/SAE-J1850-ZERO | DataID prepended; BOTH/ALT/LOW/NIBBLE; 4-bit counter | captured traces (BOTH); reference vectors (modes) |
-| 2 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]` appended | AUTOSAR reference vectors |
-| 4 | CRC32/AUTOSAR | `length(2) \| counter(2) \| DataID(4) \| CRC(4)`; DataID is explicit | AUTOSAR reference vectors |
-| 5 | CRC16/CCITT | DataID appended, CRC byte-swapped, 0..56 byte range | captured traces |
-| 6 | CRC16/CCITT | `CRC(2) \| length(2) \| counter(1)`; DataID appended high byte first | AUTOSAR reference vectors |
-| 7 | CRC64/AUTOSAR | `CRC(8) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example |
-| 8 | CRC32/AUTOSAR | `CRC(4) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example |
-| 11 | CRC8/SAE-J1850-ZERO | CRC byte 0, 4-bit counter, DATAID_BOTH | AUTOSAR reference vectors |
-| 11 NIBBLE | CRC8/SAE-J1850-ZERO | DataID low byte + zero high byte in CRC; high nibble in payload byte 1 | AUTOSAR reference vectors |
-| 22 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]`, offset-aware | reference vectors + synthetic example |
+| Profile | CRC | Layout | Validation | Reference |
+|---------|-----|--------|------------|-----------|
+| 1 / 1A | CRC8/SAE-J1850-ZERO | DataID prepended; BOTH/ALT/LOW/NIBBLE; 4-bit counter | captured traces (BOTH); reference vectors (modes) | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
+| 2 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]` appended | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
+| 4 | CRC32/AUTOSAR | `length(2) \| counter(2) \| DataID(4) \| CRC(4)`; DataID is explicit | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
+| 5 | CRC16/CCITT | DataID appended, CRC byte-swapped, 0..56 byte range | captured traces | project traces |
+| 6 | CRC16/CCITT | `CRC(2) \| length(2) \| counter(1)`; DataID appended high byte first | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
+| 7 | CRC64/AUTOSAR | `CRC(8) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
+| 8 | CRC32/AUTOSAR | `CRC(4) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example | [handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) |
+| 11 | CRC8/SAE-J1850-ZERO | CRC byte 0, 4-bit counter, DATAID_BOTH | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
+| 11 NIBBLE | CRC8/SAE-J1850-ZERO | DataID low byte + zero high byte in CRC; high nibble in payload byte 1 | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
+| 22 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]`, offset-aware | reference vectors + synthetic example | [handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) |
 
 Profile 1 supports DATAID_BOTH (default), ALT (low byte on even counters, high
 byte on odd), LOW and NIBBLE; select a mode with a `Profile 1A ... ALT/LOW/
@@ -50,9 +50,12 @@ being verified against the wrong CRC input. Profiles 2/4/6/7/8/11/22 require an
 explicit DBC comment or DataID profile hint — the CRC-width heuristic only
 selects P01/P05, because several profiles share the 8/16-bit widths.
 
-The reference vectors live in `tests/test_e2e_reference_vectors.py` and come
-from [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e)
-(MIT).
+The reference vectors live in `tests/test_e2e_reference_vectors.py`. P01/P02/
+P04/P05/P06/P07/P11 vectors are from
+[zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) (MIT,
+Copyright Artur Drogunow); P08/P22 vectors are from
+[handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) (MIT OR
+Apache-2.0, Copyright DoHun Han).
 
 ## Not verified with real data
 

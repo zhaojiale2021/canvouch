@@ -128,7 +128,7 @@ Server environment variables use the `CANVOUCH_` prefix (`CANVOUCH_DATA_DIR`, `C
 | When you need… | What it does |
 | --- | --- |
 | **Find protection signals automatically** | Prefix (`Checksum_*`, `CRC_*`) and suffix (`*_CRC`, `*_Counter`) naming, indexed E2E instances, sensor bus markers, block-counter exclusion — all driven by YAML regexes |
-| **Verify E2E profiles** | Profile 5 (CRC16/CCITT, DataID append, byte swap), Profile 1/1A BOTH/ALT/LOW/NIBBLE (CRC8/SAE-J1850-ZERO), Profile 2 (CRC8/H2F, 16-byte DataIDList indexed by counter), Profile 4 (CRC32/AUTOSAR, explicit DataID), Profile 6 (CRC16/CCITT, DataID append hi/lo), Profile 7 (CRC64/AUTOSAR, explicit 32-bit DataID), Profile 8 (CRC32/AUTOSAR, explicit 4/4/4/4 header) and Profile 11 BOTH/NIBBLE; Profile 22 (CRC8/H2F + DataIDList); other profile numbers are skipped rather than guessed |
+| **Verify E2E profiles** | Profile 1/1A BOTH/ALT/LOW/NIBBLE (CRC8/SAE-J1850-ZERO), Profile 2 (CRC8/H2F + 16-byte DataIDList), Profile 4 (CRC32/AUTOSAR, explicit DataID), Profile 5 (CRC16/CCITT, DataID append, byte swap), Profile 6 (CRC16/CCITT, DataID append hi/lo), Profile 7 (CRC64/AUTOSAR, explicit 32-bit DataID), Profile 8 (CRC32/AUTOSAR, explicit 4/4/4/4 header), Profile 11 BOTH/NIBBLE and Profile 22 (CRC8/H2F + DataIDList); other profile numbers are skipped rather than guessed |
 | **Non-CRC checksums** | SUM8, SUM8/XOR-FF, XOR8/SEED, selected per message from DBC comments |
 | **Many trace formats** | BLF, ASC, MF4/MDF4, TRC, CSV, LOG and SQLite via python-can (MF4/MDF4 via the `python-can[mf4]` extra) |
 | **Big traces** | Streaming verification, cached CRC engines, decimated RC trend charts, report size guard |
@@ -154,6 +154,23 @@ unit-tested against known-answer vectors, but **not verified with real data** �
 | `CRC32/AUTOSAR`, `CRC8/AUTOSAR`, `CRC8/H2F`, `CRC16/ARC`, `CRC16/MODBUS`, `CRC32/ETHERNET`, `CRC64/AUTOSAR`, `XOR8` | — | ⚠️ not verified with real data |
 
 Details and promotion checklist: [docs/supported-algorithms.md](docs/supported-algorithms.md).
+
+### Reference implementations
+
+The profile layouts and known-answer vectors are cross-checked against
+independent AUTOSAR E2E implementations; no code is vendored and no customer
+data is involved.
+
+| Project | Language / license | How it is used |
+| --- | --- | --- |
+| [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) | Python + C, MIT | Reference vectors for P01/P02/P04/P05/P06/P07/P11 CRC parameters and protect/check layouts (`tests/test_e2e_reference_vectors.py`) |
+| [handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) | Rust, MIT OR Apache-2.0 | P08/P22 reference vectors and E2E status semantics used as a second cross-check |
+| [isaac-fraser-work/e2e-analyzer](https://github.com/isaac-fraser-work/e2e-analyzer) | Python, MIT | Reference for the planned no-DBC E2E parameter inference workflow |
+| [CedricWangRS/E2ELab](https://github.com/CedricWangRS/E2ELab) | HTML/JS, MIT | UI inspiration for the planned bit-level PDU lab (its profile metadata is not used as an algorithm reference) |
+| [turlamai/crc](https://github.com/turlamai/crc) | Racket, MIT | Considered for a broader CRC catalogue/check-value cross-check |
+
+The reference vectors are cited in the test module and in
+[docs/supported-algorithms.md](docs/supported-algorithms.md).
 
 ## 🧩 Extending without code changes
 
