@@ -11,6 +11,44 @@ from crc_checker.bit_utils import extract_signal_bits
 from crc_checker.verify.models import VerifyVerdict
 
 
+def _dataid_list_index(frame: CanFrame, protection: MessageProtection,
+                       crc_range: CRCRange, cs_signal) -> int | None:
+    """Counter index into a Profile-2/22 DataIDList (low nibble, 0..15).
+
+    ``dataid_list_index_byte`` is relative to the CRC field, so an E2E header
+    at a non-zero offset still reads the byte after the CRC (byte 1 of the
+    header).
+    """
+    byte_index = crc_range.dataid_list_index_byte
+    if byte_index >= 0:
+        byte_index += cs_signal.start_bit // 8
+        return frame.data[byte_index] & 0x0F if byte_index < len(frame.data) else None
+    rc_signal = protection.rolling_counter_signal
+    if rc_signal is not None:
+        return extract_signal_bits(
+            frame.data, rc_signal.start_bit, rc_signal.length,
+            rc_signal.byte_order) & 0x0F
+    return None
+
+
+def _counter_nibble(frame: CanFrame, protection: MessageProtection,
+                    cs_signal) -> int | None:
+    """Counter low nibble for Profile 1 DATAID_ALT.
+
+    Prefers the DBC rolling-counter signal; falls back to the byte after the
+    CRC field, which is where Profile 1/11 place the counter.
+    """
+    rc_signal = protection.rolling_counter_signal
+    if rc_signal is not None:
+        return extract_signal_bits(
+            frame.data, rc_signal.start_bit, rc_signal.length,
+            rc_signal.byte_order) & 0x0F
+    byte_index = (cs_signal.start_bit + cs_signal.length) // 8
+    if 0 <= byte_index < len(frame.data):
+        return frame.data[byte_index] & 0x0F
+    return None
+
+
 class CRCVerifier(ProtectionAlgorithm):
     """Verifies CRC/Checksum values in CAN frames.
 
@@ -41,7 +79,7 @@ class CRCVerifier(ProtectionAlgorithm):
             self._engines[params] = engine
         return engine
 
-    def verify(self, frame: CanFrame, protection: MessageProtection) -> VerifyVerdict | None:  # pylint: disable=too-many-branches
+    def verify(self, frame: CanFrame, protection: MessageProtection) -> VerifyVerdict | None:  # pylint: disable=too-many-branches,too-many-locals
         """Verify CRC for a frame."""
         cs_signal = protection.checksum_signal
         if cs_signal is None:
@@ -66,9 +104,12 @@ class CRCVerifier(ProtectionAlgorithm):
             else:
                 crc_range = CRCRange(mode="exclude_crc")
         elif (crc_range.mode in ("exclude_crc", "full_payload")
-              and protection.dataid is not None and frame.dlc > 8):
+              and protection.dataid is not None and frame.dlc > 8
+              and not crc_range.dataid_mode):
             # Override: if explicit range is default exclude_crc but we have DataID + CAN FD,
-            # use segment mode instead (the explicit default shouldn't override smarter behavior)
+            # use segment mode instead (the explicit default shouldn't override smarter
+            # behavior). Profiles that name their DataID mode own the layout — a
+            # P11 nibble (or P11 BOTH) frame must keep the profile's range.
             crc_range = CRCRange.for_segment(
                 cs_signal.start_bit, dataid=protection.dataid,
                 dataid_position=crc_range.dataid_position,
@@ -76,12 +117,29 @@ class CRCVerifier(ProtectionAlgorithm):
                 dataid_width=crc_range.dataid_width,
                 crc_byte_swap=crc_range.crc_byte_swap)
 
-        # Inject DataID into CRC range if available on this protection group
-        if protection.dataid is not None and crc_range.dataid is None:
-            crc_range = replace(crc_range, dataid=protection.dataid)
+        # Inject DataID into CRC range if available on this protection group.
+        # Profile 2 selects one byte from the per-message DataIDList using the
+        # counter low nibble; other profiles use the configured DataID value.
+        selected_dataid = protection.dataid
+        if (protection.dataid_list is not None
+                and crc_range.dataid_list_index_byte >= 0):
+            index = _dataid_list_index(frame, protection, crc_range, cs_signal)
+            if index is None:
+                return None
+            selected_dataid = protection.dataid_list[index]
+        if crc_range.dataid_mode == "alt" and selected_dataid is not None:
+            # DATAID_ALT: low DataID byte on even counters, high byte on odd.
+            counter = _counter_nibble(frame, protection, cs_signal)
+            if counter is None:
+                return None
+            selected_dataid = ((selected_dataid & 0xFF) if counter % 2 == 0
+                               else ((selected_dataid >> 8) & 0xFF))
+            crc_range = replace(crc_range, dataid_mode="low")
+        if selected_dataid is not None and crc_range.dataid is None:
+            crc_range = replace(crc_range, dataid=selected_dataid)
 
         # Propagate DataID position/byte_order from protection-level range
-        if protection.dataid is not None and protection.crc_range:
+        if selected_dataid is not None and protection.crc_range:
             for attr in ("dataid_position", "dataid_byte_order"):
                 p_val = getattr(protection.crc_range, attr)
                 if getattr(crc_range, attr) != p_val:
@@ -139,7 +197,7 @@ class CRCVerifier(ProtectionAlgorithm):
             start_bit=cs_signal.start_bit,
             length=cs_signal.length,
             byte_order=cs_signal.byte_order,
-            dataid=protection.dataid,
+            dataid=selected_dataid,
             dataid_name=protection.dataid_name,
             dataid_profile=protection.crc_profile,
             crc_algorithm=params.name,

@@ -33,6 +33,9 @@ class MessageProtection:  # pylint: disable=too-many-instance-attributes
     dataid: int | None = None                                  # 16-bit DataID from AUTOSAR E2E
     dataid_name: str = ""            # Entry name matched in DataIDMap (msg/signal name)
     dataid_source: str = ""          # Where the value came from (workbook/default/comment)
+    # Profile 2/22: 16-byte DataIDList indexed by the counter low nibble.
+    # Supplied per message through crc.dataid_lists.
+    dataid_list: bytes | None = None
     crc_profile: str = ""               # Profile hint from DataID (e.g. "Profile 1A")
     e2e_profile: str = ""               # Resolved E2E profile name (e.g. "Profile 5")
     checksum_comment: str = ""          # DBC comment of the checksum signal
@@ -52,6 +55,16 @@ class ProtectionMapOps:  # pylint: disable=protected-access
     def _maps(self) -> list["DBCProtectionMap"]:
         """Underlying single-DBC maps this view applies operations to."""
         raise NotImplementedError
+
+    def iter_groups(self):
+        """Yield every protection group across all underlying maps.
+
+        ``ChannelProtectionMap.messages`` is a flattened, first-map-wins view;
+        diagnostics that must not miss a channel use this iterator instead.
+        """
+        for pm in self._maps():
+            for protections in pm.messages.values():
+                yield from protections
 
     def apply_crc_params(self, params):
         """Apply the same CRC params to every protection group."""
@@ -86,6 +99,10 @@ class ProtectionMapOps:  # pylint: disable=protected-access
     def apply_dataid_default(self, default: int) -> int:
         """Apply a fallback DataID to groups without one."""
         return sum(pm._apply_dataid_default(default) for pm in self._maps())
+
+    def apply_dataid_lists(self, lists: dict) -> int:
+        """Apply per-message 16-byte DataIDLists (Profile 2)."""
+        return sum(pm._apply_dataid_lists(lists) for pm in self._maps())
 
     def apply_profile_crc_params(self, default_params, profile_overrides=None):
         """Apply legacy profile-based CRC params."""
@@ -124,8 +141,7 @@ def _profile_counter_limit(profile, prot: MessageProtection):
     if limit is None:
         return None
     rc_signal = prot.rolling_counter_signal
-    if (profile.key == "p01"
-            and not getattr(profile, "_counter_max_explicit", False)
+    if (not getattr(profile, "_counter_max_explicit", False)
             and rc_signal is not None and rc_signal.length > 4):
         return None
     return limit
@@ -148,14 +164,12 @@ def _apply_profile_layout(prot: MessageProtection, profile, fallback_range):
             profile_range = replace(profile_range, dataid=base.dataid)
         prot.crc_range = profile_range
     else:
-        prot.crc_range = replace(
-            base,
-            dataid_position=profile.dataid_position,
-            dataid_byte_order=profile.dataid_byte_order,
-            crc_byte_swap=profile.byte_swap,
-        )
-    if profile.counter_max_valid is not None:
-        prot.rc_max_valid = _profile_counter_limit(profile, prot)
+        prot.crc_range = profile.layout_range(base)
+    # The profile owns the counter semantics: a limit inferred from a
+    # width-guessed profile must not survive a reclassification.
+    prot.rc_max_valid = (
+        _profile_counter_limit(profile, prot)
+        if profile.counter_max_valid is not None else None)
 
 
 @dataclass
@@ -242,13 +256,23 @@ class DBCProtectionMap(ProtectionMapOps):
                     prot.checksum_signal = None
                     applied += 1
                     continue
-                if algo == 'p05':
+                if algo in ('p01', 'p01a', 'p01l', 'p01n', 'p11', 'p11n'):
+                    # Profile 1 variants: DataID parsed from the comment
+                    # ("DataID：0x00EB"). The DataID workbook is applied first
+                    # and is the explicit artifact, so the comment only fills
+                    # groups the workbook did not cover.
+                    dataid = parse_dataid_from_comment(prot.checksum_comment)
+                    if dataid is not None and prot.dataid is None:
+                        prot.dataid = dataid
+                        prot.dataid_source = "DBC comment"
+                if algo in ('p01a', 'p01l', 'p01n', 'p02', 'p04', 'p05', 'p06',
+                            'p07', 'p08', 'p11', 'p11n', 'p22'):
                     # The comment names an E2E profile. When the profile table
-                    # selected P05 already, it owns params/range/DataID; with
-                    # auto_classify alone it never ran, and keeping the global
-                    # 8-bit preset would fail every frame — apply the built-in.
-                    if profile_key_from_hint(prot.e2e_profile) != 'p05':
-                        profile = profiles.get('p05', BUILTIN_PROFILES['p05'])
+                    # selected it already, that group owns params/range/DataID;
+                    # with auto_classify alone it never ran, and keeping the
+                    # global preset would fail every frame — apply the built-in.
+                    if profile_key_from_hint(prot.e2e_profile) != algo:
+                        profile = profiles.get(algo, BUILTIN_PROFILES[algo])
                         prot.crc_params = profile.to_params()
                         prot.e2e_profile = profile.name
                         _apply_profile_layout(prot, profile, fallback_range)
@@ -279,15 +303,6 @@ class DBCProtectionMap(ProtectionMapOps):
                         # which is applied after classification.
                         prot.rc_max_valid = None
                 if algo == 'p01':
-                    # Profile 1A: CRC8/SAE-J1850-ZERO, DataID parsed
-                    # from the comment ("DataID：0x00EB"). The DataID workbook
-                    # is applied first and is the explicit artifact, so the
-                    # comment only fills groups the workbook did not cover —
-                    # a parsed comment must not overwrite a loaded entry.
-                    dataid = parse_dataid_from_comment(prot.checksum_comment)
-                    if dataid is not None and prot.dataid is None:
-                        prot.dataid = dataid
-                        prot.dataid_source = "DBC comment"
                     if profile_key_from_hint(prot.e2e_profile) != 'p01':
                         # Comment-only P01 (no profile table): apply the
                         # configured (or built-in) P01 layout and counter limit.
@@ -559,10 +574,10 @@ class DBCProtectionMap(ProtectionMapOps):
                     continue
                 prot.crc_params = profile.to_params()
                 prot.e2e_profile = profile.name
-                if profile.counter_max_valid is not None:
-                    # Profile 1 counters are 4-bit with 0..14 valid (15 = invalid),
-                    # so the plain 2^n - 1 default would accept an invalid 15.
-                    prot.rc_max_valid = _profile_counter_limit(profile, prot)
+                # Profile counter semantics replace any earlier guess.
+                prot.rc_max_valid = (
+                    _profile_counter_limit(profile, prot)
+                    if profile.counter_max_valid is not None else None)
                 profile_range = profile.to_range()
                 if profile_range is not None:
                     prot.crc_range = profile_range
@@ -572,12 +587,7 @@ class DBCProtectionMap(ProtectionMapOps):
                     # byte range but apply the profile's layout; otherwise the
                     # global config wins and P01 DataIDs land on the wrong side.
                     base = prot.crc_range or CRCRange()
-                    prot.crc_range = replace(
-                        base,
-                        dataid_position=profile.dataid_position,
-                        dataid_byte_order=profile.dataid_byte_order,
-                        crc_byte_swap=profile.byte_swap,
-                    )
+                    prot.crc_range = profile.layout_range(base)
                 applied += 1
         return applied
 
@@ -634,6 +644,59 @@ class DBCProtectionMap(ProtectionMapOps):
                     start_byte=spec.get("start_byte", base.start_byte),
                     end_byte=spec.get("end_byte", base.end_byte),
                 )
+                applied += 1
+        return applied
+
+    def _apply_dataid_lists(self, lists: dict) -> int:
+        """Assign 16-byte DataIDLists to matching protection groups (Profile 2/22).
+
+        Keys may be frame IDs (``"0x123"``/``291``), frame names
+        (``"Msg_P02"``), pair suffixes or checksum signal names (most specific
+        first). Values are already-parsed 16-byte sequences; the counter low
+        nibble selects the entry that enters the CRC at verification time.
+
+        Returns:
+            Number of groups that received a list.
+        """
+        # pylint: disable=import-outside-toplevel
+        from crc_checker.crc.profiles import profile_key_from_hint
+
+        by_id: dict[int, bytes] = {}
+        by_name: dict[str, bytes] = {}
+        for key, value in (lists or {}).items():
+            if isinstance(key, int):
+                by_id[key] = bytes(value)
+                continue
+            key_str = str(key)
+            try:
+                by_id[int(key_str, 0)] = bytes(value)
+            except ValueError:
+                by_name[key_str] = bytes(value)
+
+        applied = 0
+        for prot_list in self.messages.values():
+            for prot in prot_list:
+                # A DataIDList only makes sense for Profile 2/22 (or a custom
+                # profile that opted in via dataid_list_index_byte). A message
+                # may mix profiles, so never hand the list to a P05 group.
+                uses_list = (
+                    profile_key_from_hint(prot.e2e_profile) in ('p02', 'p22')
+                    or (prot.crc_range is not None
+                        and prot.crc_range.dataid_list_index_byte >= 0))
+                if not uses_list:
+                    continue
+                spec = None
+                if prot.checksum_signal:
+                    spec = by_name.get(prot.checksum_signal.name)
+                if spec is None and prot.frame_name:
+                    spec = by_name.get(prot.frame_name)
+                if spec is None and prot.pair_suffix:
+                    spec = by_name.get(prot.pair_suffix)
+                if spec is None:
+                    spec = by_id.get(prot.frame_id)
+                if spec is None:
+                    continue
+                prot.dataid_list = spec
                 applied += 1
         return applied
 

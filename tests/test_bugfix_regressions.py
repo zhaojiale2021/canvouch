@@ -551,16 +551,29 @@ def test_global_rc_limit_does_not_override_profile_counter():
     assert group.rc_max_valid is None
 
 
-def test_unknown_profile_hint_falls_back_to_width():
-    """A "Profile 11" hint must not block the width rule."""
+def test_supported_profile_hint_beats_width_rule():
+    """A supported "Profile 11" hint must select P11, not the width guess."""
     protection_map = DBCProtectionMap()
     protection_map.messages[0x600] = [MessageProtection(
         frame_id=0x600, frame_name="M", dlc=64, crc_profile="Profile 11",
         checksum_signal=SignalInfo(name="CRC_ID", start_bit=0, length=16))]
 
     protection_map.apply_profiles(load_profiles({}), select_by_width=True)
-    assert protection_map.messages[0x600][0].e2e_profile == "Profile 5"
+    assert protection_map.messages[0x600][0].e2e_profile == "Profile 11"
+    assert protection_map.messages[0x600][0].crc_params.name == \
+        "CRC8/SAE-J1850-ZERO"
     assert classify_crc_algo("E2E Profile 11 CRC") != "p01"
+
+
+def test_unknown_profile_hint_falls_back_to_width():
+    """An unimplemented "Profile 9" hint must not block the width rule."""
+    protection_map = DBCProtectionMap()
+    protection_map.messages[0x601] = [MessageProtection(
+        frame_id=0x601, frame_name="M2", dlc=64, crc_profile="Profile 9",
+        checksum_signal=SignalInfo(name="CRC_ID", start_bit=0, length=16))]
+
+    protection_map.apply_profiles(load_profiles({}), select_by_width=True)
+    assert protection_map.messages[0x601][0].e2e_profile == "Profile 5"
 
 
 def test_custom_crc_rejects_bare_decimal_string():
@@ -819,7 +832,7 @@ def test_unknown_range_mode_rejected():
 
 def test_custom_crc_width_below_8_rejected():
     """Width < 8 raised an obscure negative-shift error during table build."""
-    with pytest.raises(ValueError, match="between 8 and 32"):
+    with pytest.raises(ValueError, match="between 8 and 64"):
         CRCParams(width=4, polynomial=0x3, initial_value=0, final_xor=0)
 
 

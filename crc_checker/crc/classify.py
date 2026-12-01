@@ -21,6 +21,7 @@ import re
 
 from crc_checker.core.models import CRCParams
 from crc_checker.crc.presets import get_preset
+from crc_checker.crc.profiles import has_dataid_mode, profile_number
 
 # Order matters: sum-XOR is matched before generic XOR-seed.
 _LITERAL_HEX = re.compile(r'0[xX][0-9A-Fa-f]+')
@@ -32,36 +33,52 @@ _BYTE_INDEX_RE = re.compile(r'BYTE\s*(\d+)', re.IGNORECASE)
 _BYTE_RANGE_RE = re.compile(r'BYTE\s*(\d+)\s*\.\.\s*(\d+)', re.IGNORECASE)
 
 
+def _profile_key_from_comment(number: int, desc_u: str) -> str:  # pylint: disable=too-many-return-statements
+    """Map an E2E profile number (and DataID-mode words) to a profile key."""
+    if number == 1:
+        if has_dataid_mode(desc_u, 'NIBBLE'):
+            return 'p01n'
+        if has_dataid_mode(desc_u, 'ALT'):
+            return 'p01a'
+        if has_dataid_mode(desc_u, 'LOW'):
+            return 'p01l'
+        return 'p01'
+    if number == 11:
+        if has_dataid_mode(desc_u, 'NIBBLE'):
+            return 'p11n'
+        if has_dataid_mode(desc_u, 'ALT') or has_dataid_mode(desc_u, 'LOW'):
+            # Profile 11 defines only DATAID_BOTH and DATAID_NIBBLE.
+            return 'skip'
+        return 'p11'
+    if number in (2, 4, 5, 6, 7, 8, 22):
+        return f'p{number:02d}'
+    # Any other E2E profile has a layout we cannot compute yet; falling
+    # through to generic CRC8 would verify every frame wrongly.
+    return 'skip'
+
+
 def classify_crc_algo(comment: str) -> str:  # pylint: disable=too-many-return-statements
     """Classify a checksum signal's algorithm from its DBC comment.
 
-    Returns one of "crc8" | "sum" | "sum_xor" | "xor_seed" | "p01" | "p05" | "skip"
-    ('' if not classified).
+    Returns one of "crc8" | "sum" | "sum_xor" | "xor_seed" | "p01" | "p01a" |
+    "p01l" | "p01n" | "p02" | "p04" | "p05" | "p06" | "p07" | "p08" | "p11" |
+    "p11n" | "p22" | "skip" ('' if not classified).
     """
     desc = comment or ''
     desc_u = desc.upper()
 
-    # Algorithm described in an external file, or a sub-byte (nibble)
-    # checksum — not auto-generatable.
-    if '另附' in desc or 'NIBBLE' in desc_u:
+    # Algorithm described in an external file: not auto-generatable.
+    if '另附' in desc:
         return 'skip'
 
-    # E2E Profile 1A: description mentions Profile 1A + DataID. Match the
-    # profile *number* ("Profile 1" / "1A"), not the bare substring "1A" —
-    # "Profile 5 ... DataID:0x01A5" contains "1A" inside the DataID literal
-    # and was wrongly classified as Profile 1A.
-    # The digit boundary matters: without it "Profile 11" matched the "1"
-    # branch and was verified as Profile 1A.
-    if 'PROFILE' in desc_u and re.search(r'PROFILE[^0-9]{0,12}1[AB]?(?![0-9])',
-                                         desc_u):
-        return 'p01'
+    profile_no = profile_number(desc_u)
+    if profile_no is not None:
+        return _profile_key_from_comment(profile_no, desc_u)
 
-    # AUTOSAR E2E Profile 5 ("E2E Profile 5 CRC"): the description names a
-    # profile, not a CRC polynomial. The algorithm/range/DataID layout come
-    # from the profile table (crc/profiles.py), so this must not fall through
-    # to the generic "CRC" → crc8 branch below.
-    if 'PROFILE' in desc_u and re.search(r'PROFILE[^0-9]{0,12}5(?![0-9])', desc_u):
-        return 'p05'
+    # A sub-byte (nibble) checksum outside a named E2E profile is not
+    # auto-generatable.
+    if 'NIBBLE' in desc_u:
+        return 'skip'
 
     # Sum checksums list the participating bytes ("byte0/byte1/...") and AND
     # the result with 0xFF. A checksum may start at byte1 when the CRC sits in
@@ -129,10 +146,12 @@ def build_crc_params_from_comment(comment: str,
             CRC8/SAE-J1850 is used.
     """
     algo = classify_crc_algo(comment)
-    if not algo or algo in ('skip', 'p05'):
+    if not algo or algo == 'skip' or (algo.startswith('p') and algo != 'p01'):
         # skip: the caller drops the checksum signal (no auto-verification).
-        # p05: the comment names an E2E profile; params come from
-        # DBCProtectionMap.apply_profiles (crc/profiles.py).
+        # pXX (except p01): the comment names an E2E profile; params come from
+        # DBCProtectionMap.apply_profiles (crc/profiles.py). Profile 1A keeps
+        # returning its preset here because the p01 branch below also parses
+        # its DataID from the comment.
         return None
     if algo in ('sum', 'sum_xor'):
         # "and 0xFF": plain additive sum, no final XOR. "XOR 0xFF": sum then

@@ -41,7 +41,7 @@ def test_shipped_example_asc_round_trips_every_frame():
     )
     with TraceReader(example) as reader:
         frames = list(reader.frames())
-    assert len(frames) == 160
+    assert len(frames) == 280
 
 
 class TestCanoe7Asc(unittest.TestCase):

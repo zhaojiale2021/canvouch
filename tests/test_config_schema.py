@@ -71,8 +71,12 @@ def test_generated_example_config_validates(tmp_path):
     """``canvouch gen-config`` output validates against the schema."""
     path = tmp_path / "example.json"
     generate_example_config(str(path))
-    Draft202012Validator(_schema()).validate(
-        json.loads(path.read_text(encoding="utf-8")))
+    generated = json.loads(path.read_text(encoding="utf-8"))
+    Draft202012Validator(_schema()).validate(generated)
+    # The template must advertise the mandatory P02/P22 list and the new
+    # profile keys, otherwise users start from a stale example.
+    assert "dataid_lists" in generated["crc"]
+    assert "p22" in generated["crc"]["_profiles_comment"]
 
 
 def test_dataid_mapping_accepts_a_name_or_an_inline_object():

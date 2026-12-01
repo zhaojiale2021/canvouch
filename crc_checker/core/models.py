@@ -34,9 +34,9 @@ class CRCParams:
         # raise an obscure "negative shift count" from deep inside it.
         if isinstance(self.width, bool) or not isinstance(self.width, int):
             raise ValueError(f"CRC width must be an integer, got {self.width!r}")
-        if not 8 <= self.width <= 32:
+        if not 8 <= self.width <= 64:
             raise ValueError(
-                f"CRC width must be between 8 and 32 bits, got {self.width}")
+                f"CRC width must be between 8 and 64 bits, got {self.width}")
         if not isinstance(self.checksum_type, str):
             raise ValueError(
                 f"Unknown checksum type {self.checksum_type!r}. "
@@ -59,6 +59,17 @@ class CRCRange:
     dataid_position: str = "prepend"  # "prepend" (before payload) | "append" (after payload)
     dataid_byte_order: str = "lo_hi"  # "lo_hi" (low byte first) | "hi_lo" (high byte first)
     dataid_width: int = 2        # bytes of DataID entering the CRC: 2 = both, 1 = low only (P02)
+    # "" = legacy behaviour from dataid_width. "both" = low+high byte,
+    # "low" = low byte only, "alt" = low/high chosen by counter parity
+    # (resolved by CRCVerifier), "nibble" = low byte followed by 0x00 (P11
+    # DATAID_NIBBLE, the high nibble travels in the payload).
+    dataid_mode: str = ""
+    # False = the DataID sits in the payload and is covered as ordinary bytes
+    # (Profile 4). The configured DataID value must not be injected again.
+    dataid_in_crc: bool = True
+    # >= 0: index a per-message 16-byte DataIDList by the low nibble of this
+    # payload byte (Profile 2 uses byte 1). -1 = use the rolling-counter signal.
+    dataid_list_index_byte: int = -1
     crc_byte_swap: bool = False  # True = byte-swap computed CRC before comparison (Profile 5)
 
     @classmethod

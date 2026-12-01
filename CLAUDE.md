@@ -53,12 +53,17 @@ consumes `verify/` models only.
   suffix-detection threshold). `signals.patterns_file` selects a custom YAML;
   `signals.checksum_pattern` / `signals.rc_pattern` are single-regex overrides.
   Never hard-code naming conventions in the resolver.
-- **`crc_checker/crc/`** — lookup-table CRC engine (`engine.py`, CRC8/16/32 and
-  the non-CRC `sum` / `sum_xor` / `xor_seed` types), presets (`presets.py`,
+- **`crc_checker/crc/`** — lookup-table CRC engine (`engine.py`, CRC8/16/32/64
+  and the non-CRC `sum` / `sum_xor` / `xor_seed` types), presets (`presets.py`,
   including the validation registry), E2E profile table (`profiles.py`: `p01` /
-  `p05`, selected by DataID hint or CRC width), custom-parameter parsing
-  (`custom.py`, shared by CLI + config) and DBC-comment classification
-  (`classify.py`: Profile 1A / 5, SAE-J1850, SUM8, SUM8/XOR-FF, XOR8/SEED, skip).
+  `p01a` / `p01l` / `p01n` / `p02` / `p04` / `p05` / `p06` / `p07` / `p08` /
+  `p11` / `p11n` / `p22`, selected by DataID hint; only P01/P05 are also
+  guessed from CRC width), custom-parameter parsing (`custom.py`, shared by
+  CLI + config) and DBC-comment classification (`classify.py`: Profile 1A
+  BOTH/ALT/LOW/NIBBLE, 2 / 4 / 5 / 6 / 7 / 8 / 11 BOTH/NIBBLE / 22,
+  SAE-J1850, SUM8, SUM8/XOR-FF, XOR8/SEED, skip — other profile numbers are
+  skipped, not guessed). `diagnostics.py` holds `crc.dataid_lists` parsing and
+  the run-time P2/22 and width warnings.
   `CRCParams` is frozen and cached by value in `CRCVerifier`.
 - **`crc_checker/dbc/`** — `parser.py` wraps canmatrix (encoding auto-detected
   utf-8 → gbk → latin-1); `resolver.py` applies the configured patterns and
