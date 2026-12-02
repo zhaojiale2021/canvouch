@@ -16,9 +16,15 @@
 
 ---
 
-| 网页版 | 校验结果 | 自包含 HTML 报告 |
-| --- | --- | --- |
-| ![网页版](../screenshots/web-ui.png) | ![校验结果](../screenshots/web-ui-result.png) | ![HTML 报告](../screenshots/report.png) |
+| 项目配置校验 | 手动上传 DBC / trace |
+| --- | --- |
+| ![项目选择与 trace 上传](../screenshots/web-ui.png) | ![手动上传 DBC、trace 和 DataID](../screenshots/web-ui-manual.png) |
+| **手动校验选项** | **E2E 实验室** |
+| ![CRC 与范围选项](../screenshots/web-ui-manual-config.png) | ![E2E Profile 与 PDU 保护实验室](../screenshots/e2e-lab.png) |
+| **通过结果** | **失败诊断** |
+| ![校验通过汇总](../screenshots/web-ui-result.png) | ![CRC 与滚动计数器失败明细](../screenshots/web-ui-failure.png) |
+| **自包含 HTML 报告** | |
+| ![含帧明细和趋势图的 HTML 报告](../screenshots/report.png) | |
 
 ---
 
@@ -47,7 +53,7 @@ canvouch validate-config examples/example/config.json
 canvouch explain -c examples/example/config.json
 ```
 
-预期结果：160 帧、320 项校验、100% 通过。
+预期结果：280 帧、560 项校验、100% 通过。
 
 ```bash
 # 故意出错的示例 → 失败明细 + RC 错误趋势

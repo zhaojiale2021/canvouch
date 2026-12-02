@@ -17,9 +17,15 @@ DBC-aware CAN bus CRC / rolling-counter verification for BLF, ASC, MF4 and TRC t
 
 ---
 
-| Web UI | Verification result | Self-contained HTML report |
-| --- | --- | --- |
-| ![Web UI](docs/screenshots/web-ui.png) | ![Verification result](docs/screenshots/web-ui-result.png) | ![HTML report](docs/screenshots/report.png) |
+| Project-based workflow | Manual DBC / trace uploads |
+| --- | --- |
+| ![Project selection and trace upload](docs/screenshots/web-ui.png) | ![Manual DBC, trace and DataID upload](docs/screenshots/web-ui-manual.png) |
+| **Manual verification options** | **E2E Lab** |
+| ![Manual CRC and range options](docs/screenshots/web-ui-manual-config.png) | ![E2E profile and PDU protection lab](docs/screenshots/e2e-lab.png) |
+| **Passing result** | **Failure diagnosis** |
+| ![Passing verification summary](docs/screenshots/web-ui-result.png) | ![CRC and rolling-counter failure details](docs/screenshots/web-ui-failure.png) |
+| **Self-contained HTML report** | |
+| ![HTML report with frame details and trends](docs/screenshots/report.png) | |
 
 ---
 
