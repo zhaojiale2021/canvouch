@@ -12,10 +12,12 @@ import can
 from crc_checker.bit_utils import set_signal_bits
 from crc_checker.core.models import CanFrame
 from crc_checker.crc.engine import CRCEngine
+from crc_checker.protect.base import filter_by_dlc
 from crc_checker.protect.checksum import resolve_crc_range
 from crc_checker.trace.reader import open_log_reader
 
 _SUPPORTED_SUFFIXES = {".asc", ".blf"}
+_MAX_PASSES = 8
 
 
 @dataclass
@@ -24,10 +26,11 @@ class RewriteStats:
     frames: int = 0
     modified_frames: int = 0
     checksums: int = 0
+    unconverged_frames: int = 0
 
 
-def expected_checksum(frame: CanFrame, protection) -> tuple[int, int] | None:
-    """Return ``(value_to_write, bit_length)`` for one protection group.
+def expected_checksum(frame: CanFrame, protection) -> tuple[int, int, int] | None:
+    """Return ``(value_to_write, bit_length, start_bit)`` for one group.
 
     The value is already in the verifier's comparison space (Profile 5 byte
     swap applied), so writing it with :func:`set_signal_bits` makes the frame
@@ -50,28 +53,61 @@ def expected_checksum(frame: CanFrame, protection) -> tuple[int, int] | None:
             (value & ((1 << params.width) - 1)).to_bytes(width_bytes, "little"),
             "big")
     # The verifier compares non-CRC sub-width checksums on one byte only
-    # (crc_calculatecrcxor's crc_index), so write just that byte.
+    # (crc_calculatecrcxor's crc_index), so write just that byte at its
+    # byte-aligned position.
     length = cs_signal.length
+    start_bit = cs_signal.start_bit
     if (cs_signal.length > 8 and params.checksum_type != "crc"
             and params.width < 16):
         length = params.width
-    return value, length
+        start_bit = (cs_signal.start_bit // 8) * 8
+    start_byte = start_bit // 8
+    if start_byte + (length + 7) // 8 > len(frame.data):
+        return None
+    return value, length, start_bit
 
 
-def protect_payload(frame: CanFrame, protections) -> tuple[bytes, int]:
-    """Compute and write every checksum into a copy of the frame payload."""
-    data = bytearray(frame.data)
+def protect_payload(frame: CanFrame, protections) -> tuple[bytes, int, bool]:  # pylint: disable=too-many-locals
+    """Compute and write every checksum into a copy of the frame payload.
+
+    Groups whose ranges overlap are recomputed until the payload stops
+    changing (``converged=True``). A frame with no fixed point (e.g. two
+    checksums covering each other) is returned with ``converged=False`` so the
+    caller can warn instead of claiming success.
+
+    Returns:
+        ``(data, checksums_written, converged)``.
+    """
+    groups = filter_by_dlc(protections, len(frame.data))
+    target = bytearray(frame.data)
     written = 0
-    for protection in protections:
-        cs_signal = protection.checksum_signal
-        result = expected_checksum(frame, protection)
-        if cs_signal is None or result is None:
-            continue
-        value, length = result
-        set_signal_bits(data, cs_signal.start_bit, length, value,
-                        cs_signal.byte_order)
-        written += 1
-    return bytes(data), written
+    for protection in groups:
+        if protection.checksum_signal is not None and \
+                protection.crc_params is not None:
+            written += 1
+
+    converged = False
+    for _pass in range(_MAX_PASSES):
+        changed = False
+        current = CanFrame(
+            timestamp=frame.timestamp, arbitration_id=frame.arbitration_id,
+            dlc=len(target), data=bytes(target), is_fd=frame.is_fd,
+            is_extended=frame.is_extended, channel=frame.channel)
+        for protection in groups:
+            cs_signal = protection.checksum_signal
+            result = expected_checksum(current, protection)
+            if cs_signal is None or result is None:
+                continue
+            value, length, start_bit = result
+            before = bytes(target)
+            set_signal_bits(target, start_bit, length, value,
+                            cs_signal.byte_order)
+            if bytes(target) != before:
+                changed = True
+        if not changed:
+            converged = True
+            break
+    return bytes(target), written, converged
 
 
 def _writer_for(path: Path):
@@ -121,8 +157,10 @@ def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: 
                 writer.on_message_received(message)
                 continue
             channel = getattr(message, "channel", 0)
-            protections = protection_map.get_protections(
-                message.arbitration_id, channel)
+            protections = filter_by_dlc(
+                protection_map.get_protections(
+                    message.arbitration_id, channel),
+                message.dlc)
             if not protections:
                 writer.on_message_received(message)
                 continue
@@ -135,9 +173,15 @@ def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: 
                 is_extended=message.is_extended_id,
                 channel=channel,
             )
-            data, written = protect_payload(frame, protections)
+            data, written, converged = protect_payload(frame, protections)
+            if not converged:
+                # Overlapping ranges without a fixed point: keep the original
+                # frame rather than writing a value that still fails.
+                stats.unconverged_frames += 1
+                writer.on_message_received(message)
+                continue
             stats.checksums += written
-            if written:
+            if written and data != frame.data:
                 message.data = data
                 stats.modified_frames += 1
             writer.on_message_received(message)

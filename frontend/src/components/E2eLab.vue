@@ -138,12 +138,7 @@
         {{ selectedProfile.preset }}
       </el-descriptions-item>
       <el-descriptions-item label="Range">
-        {{ selectedProfile.range_mode || 'inherit' }}
-        {{
-          selectedProfile.range_mode
-            ? `${selectedProfile.range_start}..${selectedProfile.range_end}`
-            : ''
-        }}
+        {{ rangeLabel }}
       </el-descriptions-item>
       <el-descriptions-item label="DataID">
         {{ selectedProfile.dataid_mode || 'both' }} ·

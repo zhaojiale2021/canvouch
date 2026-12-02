@@ -6,6 +6,7 @@ from crc_checker.trace.reader import TraceReader
 from crc_checker.dbc.models import DBCProtectionMap
 from crc_checker.verify.cancellation import CancellationToken
 from crc_checker.verify.models import VerifyReport
+from crc_checker.protect.base import filter_by_dlc
 from crc_checker.protect.rolling_counter import RollingCounterVerifier
 
 if TYPE_CHECKING:
@@ -35,7 +36,7 @@ class VerifyEngine:
         it with the wrong config and every frame fails. Groups with DLC 0
         (unknown) are never gated.
         """
-        return [p for p in protections if not p.dlc or p.dlc == frame.dlc]
+        return filter_by_dlc(protections, frame.dlc)
 
     def run(self, reader: TraceReader,  # pylint: disable=too-many-branches,too-many-locals,too-many-arguments,too-many-positional-arguments
             frame_ids: list[int] | None = None,

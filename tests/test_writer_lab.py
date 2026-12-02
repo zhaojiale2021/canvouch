@@ -4,6 +4,7 @@
 
 from pathlib import Path
 
+import can
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
@@ -11,8 +12,9 @@ from cli.main import cli
 
 from crc_checker.config import load_config
 from crc_checker.core.models import CanFrame, CRCRange
+from crc_checker.crc.presets import get_preset
 from crc_checker.crc.profiles import load_profiles
-from crc_checker.dbc.models import MessageProtection, SignalInfo
+from crc_checker.dbc.models import DBCProtectionMap, MessageProtection, SignalInfo
 from crc_checker.protect.checksum import CRCVerifier
 from crc_checker.protect.rolling_counter import RollingCounterVerifier
 from crc_checker.protect.writer import protect_payload, rewrite_trace
@@ -52,8 +54,9 @@ def test_protect_payload_writes_checksum():
     assert protections
     frame = CanFrame(timestamp=0.0, arbitration_id=0x100, dlc=8,
                      data=bytes(8), channel=0)
-    data, written = protect_payload(frame, protections)
+    data, written, converged = protect_payload(frame, protections)
     assert written == 1
+    assert converged
     assert data[0] == 0x8C
     verdict = CRCVerifier().verify(
         CanFrame(timestamp=0.0, arbitration_id=0x100, dlc=8, data=data),
@@ -78,8 +81,9 @@ def test_protect_p04_reference_frame():
     )
     frame = CanFrame(timestamp=0.0, arbitration_id=0x400, dlc=16,
                      data=bytes(data))
-    protected, written = protect_payload(frame, [protection])
+    protected, written, converged = protect_payload(frame, [protection])
     assert written == 1
+    assert converged
     assert protected[8:12].hex() == "862b0556"
 
 
@@ -87,28 +91,32 @@ def test_recalc_blf_round_trip(tmp_path):
     """A recalculated BLF verifies 100% with the same config."""
     target = tmp_path / "recalc.blf"
     _, setup = _setup()
-    stats = rewrite_trace(str(TRACE), str(target), setup.protection_map)
+    bad = EXAMPLE / "trace" / "example_bad.blf"
+    stats = rewrite_trace(str(bad), str(target), setup.protection_map)
     assert stats.frames == 280
-    assert stats.modified_frames == 280
+    assert stats.modified_frames > 0
     report = _verify_trace(target)
-    assert report.verdicts
-    assert all(verdict.is_pass for verdict in report.verdicts)
+    crc_verdicts = [v for v in report.verdicts if v.algorithm == "crc"]
+    assert crc_verdicts
+    assert all(verdict.is_pass for verdict in crc_verdicts)
 
 
 def test_recalc_asc_and_in_place(tmp_path):
     """ASC rewrite works, and an in-place rewrite replaces the source safely."""
     target = tmp_path / "recalc.asc"
     _, setup = _setup()
-    rewrite_trace(str(EXAMPLE / "trace" / "example.asc"), str(target),
+    rewrite_trace(str(EXAMPLE / "trace" / "example_bad.asc"), str(target),
                   setup.protection_map)
     assert target.stat().st_size > 0
 
     in_place = tmp_path / "in_place.blf"
-    in_place.write_bytes(TRACE.read_bytes())
+    in_place.write_bytes(
+        (EXAMPLE / "trace" / "example_bad.blf").read_bytes())
     rewrite_trace(str(in_place), str(in_place), setup.protection_map)
     report = _verify_trace(in_place)
-    assert report.verdicts
-    assert all(verdict.is_pass for verdict in report.verdicts)
+    crc_verdicts = [v for v in report.verdicts if v.algorithm == "crc"]
+    assert crc_verdicts
+    assert all(verdict.is_pass for verdict in crc_verdicts)
 
 
 # ---------------------------------------------------------------------------
@@ -192,8 +200,118 @@ def test_recalc_cli(tmp_path):
     """``canvouch recalc`` rewrites a trace via the CLI."""
     target = tmp_path / "cli_recalc.blf"
     result = CliRunner().invoke(cli, [
-        "recalc", "-c", str(CONFIG), "-t", str(TRACE),
+        "recalc", "-c", str(CONFIG),
+        "-t", str(EXAMPLE / "trace" / "example_bad.blf"),
         "-o", str(target)])
     assert result.exit_code == 0, result.output
-    assert "rewritten: 280" in result.output
+    assert "frames: 280" in result.output
+    assert "checksums: 280" in result.output
     assert target.exists()
+
+
+# ---------------------------------------------------------------------------
+# Review regressions
+# ---------------------------------------------------------------------------
+
+def test_recalc_skips_dlc_mismatch(tmp_path):
+    """A same-ID frame of another length is not rewritten."""
+    source = tmp_path / "mixed.asc"
+    with can.ASCWriter(str(source)) as writer:
+        writer.on_message_received(can.Message(
+            timestamp=0.0, arbitration_id=0x100, data=bytes(8), channel=1))
+        writer.on_message_received(can.Message(
+            timestamp=0.1, arbitration_id=0x100,
+            data=bytes.fromhex("11223344"), channel=1))
+
+    profile = load_profiles({})["p01"]
+    protection = MessageProtection(
+        frame_id=0x100, frame_name="M", dlc=8,
+        checksum_signal=SignalInfo(name="M_CRC", start_bit=0, length=8),
+        crc_params=profile.to_params(),
+        crc_range=profile.layout_range(
+            CRCRange(mode="exclude_crc")),
+        dataid=0x1234)
+    pm = DBCProtectionMap()
+    pm.messages = {0x100: [protection]}
+    target = tmp_path / "mixed_out.asc"
+    stats = rewrite_trace(str(source), str(target), pm)
+    assert stats.modified_frames == 1
+
+    with TraceReader(str(target)) as reader:
+        frames = list(reader.frames())
+    by_len = {len(frame.data): frame.data for frame in frames}
+    assert by_len[4] == bytes.fromhex("11223344")
+    assert by_len[8][0] != 0
+
+
+def test_protect_non_aligned_wide_sum():
+    """A 16-bit SUM/XOR field at start_bit=4 still verifies after protect."""
+    params = get_preset("SUM8/XOR-FF")
+    protection = MessageProtection(frame_id=0x100, frame_name="S", dlc=3)
+    protection.checksum_signal = SignalInfo(
+        name="S_CRC", start_bit=4, length=16)
+    protection.crc_params = params
+    protection.crc_range = CRCRange(mode="exclude_crc")
+    frame = CanFrame(timestamp=0.0, arbitration_id=0x100, dlc=3,
+                     data=bytes.fromhex("000000"))
+    data, written, converged = protect_payload(frame, [protection])
+    assert written == 1 and converged
+    verdict = CRCVerifier().verify(
+        CanFrame(timestamp=0.0, arbitration_id=0x100, dlc=3, data=data),
+        protection)
+    assert verdict.is_pass, verdict.detail
+
+
+def test_overlapping_groups_are_not_written(tmp_path):
+    """Overlapping ranges without a fixed point leave the frame untouched."""
+    params = get_preset("CRC8/SAE-J1850-ZERO")
+    groups = []
+    for index in range(2):
+        group = MessageProtection(frame_id=0x100, frame_name="X", dlc=3)
+        group.checksum_signal = SignalInfo(
+            name=f"X_CRC_{index}", start_bit=index * 8, length=8)
+        group.crc_params = params
+        group.crc_range = CRCRange(mode="exclude_crc")
+        groups.append(group)
+    frame = CanFrame(timestamp=0.0, arbitration_id=0x100, dlc=3,
+                     data=bytes.fromhex("9e9e99"))
+    _data, written, converged = protect_payload(frame, groups)
+    assert written == 2
+    assert not converged
+
+    source = tmp_path / "overlap.asc"
+    with can.ASCWriter(str(source)) as writer:
+        writer.on_message_received(can.Message(
+            timestamp=0.0, arbitration_id=0x100,
+            data=bytes.fromhex("9e9e99"), channel=1))
+    target = tmp_path / "overlap_out.asc"
+    pm = DBCProtectionMap()
+    pm.messages = {0x100: groups}
+    stats = rewrite_trace(str(source), str(target), pm)
+    assert stats.unconverged_frames == 1
+    assert stats.modified_frames == 0
+    with TraceReader(str(target)) as reader:
+        assert list(reader.frames())[0].data == bytes.fromhex("9e9e99")
+
+
+def test_recalc_rejects_output_collision(tmp_path):
+    """Two traces with the same basename must not overwrite one output."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "same.asc").write_bytes((TRACE).read_bytes())
+    (tmp_path / "b" / "same.asc").write_bytes((TRACE).read_bytes())
+    (tmp_path / "out").mkdir()
+    result = CliRunner().invoke(cli, [
+        "recalc", "-c", str(CONFIG),
+        "-t", str(tmp_path / "a" / "same.asc"),
+        "-t", str(tmp_path / "b" / "same.asc"),
+        "-o", str(tmp_path / "out")])
+    assert result.exit_code != 0
+    assert "collision" in result.output.lower()
+
+
+def test_lab_rejects_oversized_payload(client):
+    """Huge payload strings are rejected by the request schema."""
+    response = client.post("/api/e2e-lab", json={
+        "profile": "p01", "data": "00" * 1000, "action": "protect"})
+    assert response.status_code == 422

@@ -156,7 +156,7 @@ def run_lab(request) -> dict:  # pylint: disable=too-many-locals
     params = protection.crc_params
 
     if request.action == "protect":
-        protected, written = protect_payload(frame, [protection])
+        protected, written, _converged = protect_payload(frame, [protection])
         if not written:
             raise LabError("该 Profile 无法计算 CRC，请检查数据/DataID")
         result_frame = CanFrame(

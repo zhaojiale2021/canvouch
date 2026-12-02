@@ -321,7 +321,8 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         the streaming per-file/aggregate caps in ``_save_upload``.
         """
         if (request.method == "POST"
-                and request.url.path in ("/api/verify", "/api/verify-manual")):
+                and request.url.path in ("/api/verify", "/api/verify-manual",
+                                         "/api/e2e-lab")):
             declared = request.headers.get("content-length")
             if declared:
                 try:

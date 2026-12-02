@@ -127,11 +127,11 @@ class E2EProfilesResponse(BaseModel):
 class E2ELabRequest(BaseModel):
     """Protect/verify one frame in the web E2E lab."""
     profile: str
-    data: str
+    data: str = Field(max_length=512)
     action: str = "protect"
-    dataid: Optional[int] = None
-    dataid_list: Optional[list[int]] = None
-    crc_offset: Optional[int] = None
+    dataid: Optional[int] = Field(default=None, ge=0, le=0xFFFFFFFF)
+    dataid_list: Optional[list[int]] = Field(default=None, max_length=16)
+    crc_offset: Optional[int] = Field(default=None, ge=0, le=63)
 
 
 class E2ELabGroup(BaseModel):

@@ -349,11 +349,59 @@ def _dataid_list_index(payload: bytes, index_byte: int, mode: str) -> int | None
     return payload[index_byte]
 
 
-def _solve_dataid_list(engine: CRCEngine, payloads: list[bytes], offset: int,  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+def _group_candidates(engine: CRCEngine, frames: list[bytes], offset: int,  # pylint: disable=too-many-arguments,too-many-positional-arguments
+                      size: int, position: str, order: str, end: int,
+                      ) -> tuple[list[int], bool]:
+    """Candidate DataID-list bytes for one counter index.
+
+    Returns ``(candidates, recovered_from_bad_frame)``. A one-frame group is
+    rejected upstream; a group whose strict fit fails gets a leave-one-out
+    retry (3+ frames) or a best-effort fit (2 frames, flagged).
+    """
+    def matches(candidate: int, subset: list[bytes]) -> int:
+        return sum(
+            1 for payload in subset
+            if _crc_with_byte(engine, payload, offset, size, candidate,
+                              position, end) ==
+            int.from_bytes(payload[offset:offset + size], order))
+
+    # Appending one byte is injective per frame: at most one candidate can
+    # match the first frame, so only that candidate needs the full group.
+    def seed(subset: list[bytes]) -> list[int]:
+        return [candidate for candidate in range(256)
+                if matches(candidate, [subset[0]]) == 1]
+
+    strict = [candidate for candidate in seed(frames)
+              if matches(candidate, frames) == len(frames)]
+    if strict:
+        return strict, False
+    if len(frames) >= 2:
+        for drop in range(len(frames)):
+            subset = frames[:drop] + frames[drop + 1:]
+            if not subset:
+                continue
+            found = [candidate for candidate in seed(subset)
+                     if matches(candidate, subset) == len(subset)]
+            if found:
+                return found, True
+    counts = [(matches(candidate, frames), candidate)
+              for candidate in range(256)]
+    best = max(count for count, _candidate in counts)
+    if best == 0 or best < len(frames) - 1:
+        return [], False
+    return [candidate for count, candidate in counts if count == best], True
+
+
+def _solve_dataid_list(engine: CRCEngine, payloads: list[bytes], offset: int,  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-return-statements
                        width: int, position: str, order: str, end: int,
                        index_byte: int, mode: str,
                        ) -> tuple[bytes | None, bool]:
-    """Recover a 16-byte DataIDList selected by a counter nibble."""
+    """Recover a 16-byte DataIDList selected by a counter nibble.
+
+    Every observed counter index needs at least two frames; with one frame per
+    index the 256-candidate search can fit any data and would report a bogus
+    list.
+    """
     size = width // 8
     grouped: dict[int, list[bytes]] = defaultdict(list)
     for payload in payloads:
@@ -361,40 +409,54 @@ def _solve_dataid_list(engine: CRCEngine, payloads: list[bytes], offset: int,  #
         if index is None:
             return None, False
         grouped[index].append(payload)
+    if not grouped or any(len(frames) < 2 for frames in grouped.values()):
+        return None, False
     values = [0] * 16
     observed: list[int] = []
     ambiguous = mode == "low_nibble" and len(grouped) < 16
     for index, frames in grouped.items():
         if index >= 16:
             return None, False
-        matches = []
-        for candidate in range(256):
-            if all(
-                _crc_with_byte(engine, payload, offset, size, candidate,
-                               position, end) ==
-                int.from_bytes(payload[offset:offset + size], order)
-                for payload in frames
-            ):
-                matches.append(candidate)
+        matches, recovered = _group_candidates(
+            engine, frames, offset, size, position, order, end)
         if not matches:
             return None, False
-        if len(matches) > 1:
+        if len(matches) > 1 or recovered:
             ambiguous = True
         values[index] = matches[0]
         observed.append(matches[0])
     if len(set(observed)) <= 1:
-        # A constant "list" is just an implicit constant DataID; let pass 2
-        # report that (with its ambiguity flag) instead of a misleading list.
+        # A constant one-byte DataID is not a DataIDList; leave it to a
+        # dedicated constant-byte model rather than reporting a misleading list.
         return None, False
     dataid_list = bytes(values)
+    matched = 0
     for payload in payloads:
         index = _dataid_list_index(payload, index_byte, mode)
         expected = _crc_with_byte(
             engine, payload, offset, size, dataid_list[index], position, end)
         actual = int.from_bytes(payload[offset:offset + size], order)
-        if expected != actual:
-            return None, False
+        if expected == actual:
+            matched += 1
+    if not _matches(matched, len(payloads)):
+        return None, False
     return dataid_list, ambiguous
+
+
+def _nibble_counter_columns(payloads: list[bytes]) -> list[int]:
+    """Bytes whose low nibble advances by 1 for most transitions."""
+    columns = []
+    count = len(payloads)
+    for offset in range(len(payloads[0])):
+        hits = 0
+        for index in range(1, count):
+            if ((payloads[index][offset] & 0x0F)
+                    - (payloads[index - 1][offset] & 0x0F)) & 0x0F == 1:
+                hits += 1
+        ratio = hits / (count - 1) if count > 1 else 0.0
+        if ratio >= 0.8:
+            columns.append(offset)
+    return columns
 
 
 def _field_candidates(stats: list[ByteStats], width: int,
@@ -416,12 +478,22 @@ def _field_candidates(stats: list[ByteStats], width: int,
     scored.sort()
     shortlist = [offset for _counters, _distinct, offset in scored[:12]]
     if payloads:
-        rank = {offset: (counters, -distinct)
-                for counters, distinct, offset in scored}
+        # scored stores (counter_bytes, -distinct, offset) — keep the sign.
+        rank = {offset: (counters, neg_distinct)
+                for counters, neg_distinct, offset in scored}
         shortlist.sort(key=lambda offset: (
             -_linear_consistency(payloads, offset, size),
             rank[offset], offset))
-    return shortlist[:6]
+    return shortlist[:12]
+
+
+def _dataid_ends(length: int) -> list[int]:
+    """Protected-range ends worth trying for an implicit 2-byte DataID."""
+    ends = [length]
+    for end in (8, 16, 24, 32, 40, 48, 56):
+        if 4 <= end < length:
+            ends.append(end)
+    return ends
 
 
 def _range_ends(length: int) -> list[int]:
@@ -479,6 +551,10 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
                 for end in _range_ends(len(payloads[0])):
                     for order in orders:
                         tried += 1
+                        if _try_variant(
+                                engine, sample[:1], offset, size, order,
+                                end) != 1:
+                            continue
                         if not _matches(_try_variant(
                                 engine, sample, offset, size, order, end),
                                 len(sample)):
@@ -499,7 +575,9 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
     # DataID bits (rank <= 8), so keep the first ambiguous fit while looking
     # for a uniquely determined (rank 16) one.
     ambiguous: CrcCandidate | None = None
-    for width in (8, 16, 32, 64):
+    # Implicit DataID is an 8/16-bit CRC feature in the AUTOSAR profiles;
+    # 32/64-bit profiles carry an explicit DataID, so do not sweep them here.
+    for width in (8, 16):
         size = width // 8
         if size > len(payloads[0]):
             continue
@@ -509,13 +587,18 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
                 if params.width != width:
                     continue
                 engine = _engine(params)
-                for end in _range_ends(len(payloads[0])):
+                for end in _dataid_ends(len(payloads[0])):
                     for order in (("little",) if width == 8
                                   else ("little", "big")):
                         for position in ("append", "prepend"):
                             tried += 1
                             dataid, rank = None, 0
                             matched = 0
+                            quick, _quick_rank = _solve_dataid(
+                                engine, sample[:2], offset, width, position,
+                                order, end)
+                            if quick is None:
+                                continue
                             # One corrupt frame can make the GF(2) system
                             # inconsistent; retry with leave-one-out subsets
                             # from a small head before giving up.
@@ -556,23 +639,29 @@ def _infer_crc(payloads: list[bytes], stats: list[ByteStats],  # pylint: disable
                                 ambiguous = candidate
 
     # Pass 3: 16-byte DataIDList selected by a counter nibble (P02/P22).
+    # P02/P22 protect small packets and the list entry is external to the
+    # payload, so the CRC field is *not* linearly consistent with the data.
+    # Both facts bound the search and avoid the 64-byte blow-up.
+    if len(payloads[0]) > 24:
+        return ambiguous, tried
     list_ambiguous: CrcCandidate | None = None
-    for width in (8, 16, 32, 64):
+    for width in (8, 16):
         size = width // 8
         if size > len(payloads[0]):
             continue
         for offset in _field_candidates(stats, width, payloads):
             linear = _linear_consistency(payloads, offset, size)
-            index_bytes = [offset + size]
-            index_bytes += [column.offset for column in stats if column.counter]
-            for index_byte in dict.fromkeys(index_bytes):
+            if linear >= 0.9:
+                continue
+            index_bytes = [offset + size] + _nibble_counter_columns(payloads)
+            for index_byte in list(dict.fromkeys(index_bytes))[:4]:
                 if not 0 <= index_byte < len(payloads[0]):
                     continue
                 for params in variants:
                     if params.width != width:
                         continue
                     engine = _engine(params)
-                    for end in _range_ends(len(payloads[0])):
+                    for end in (len(payloads[0]),):
                         for position in ("append", "prepend"):
                             tried += 1
                             dataid_list, list_amb = _solve_dataid_list(
