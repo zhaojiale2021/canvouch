@@ -130,6 +130,20 @@ export function fetchPresets() {
   return request('/api/presets')
 }
 
+/** 内置 E2E Profile 列表(Web E2E 实验室用)。 */
+export function fetchE2EProfiles() {
+  return request('/api/e2e-profiles')
+}
+
+/** 在 E2E 实验室中对单帧做 protect / verify。 */
+export function runE2ELab(payload) {
+  return request('/api/e2e-lab', {
+    method: 'POST',
+    headers: { 'Content-Type': JSON_TYPE },
+    body: JSON.stringify(payload),
+  })
+}
+
 /** 服务端限额(上传大小 / 单请求总大小 / DBC 个数 / 手动模式默认帧数)。 */
 export function fetchLimits() {
   return request('/api/limits')

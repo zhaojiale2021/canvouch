@@ -6,20 +6,8 @@ import json
 
 import click
 
-from crc_checker.infer import load_payloads
-
-
-def _parse_ids(values) -> set[int] | None:
-    if not values:
-        return None
-    ids = set()
-    for value in values:
-        try:
-            ids.add(int(value, 0))
-        except ValueError as exc:
-            raise click.BadParameter(
-                f"{value!r} is not a CAN id (use 0x123 or 291)") from exc
-    return ids
+from cli.common import parse_ids
+from crc_checker.infer import infer_dataid_rules, load_payloads
 
 
 def _dataid_text(candidate) -> str:
@@ -46,10 +34,10 @@ def _dataid_text(candidate) -> str:
               help="Inspect at most this many ids (busiest first).")
 @click.option("--json", "json_path", type=click.Path(dir_okay=False),
               default=None, help="Write the full result as JSON.")
-def infer_cmd(trace_files, ids, max_frames, min_frames, max_ids, json_path):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def infer_cmd(trace_files, ids, max_frames, min_frames, max_ids, json_path):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     """Infer CRC/counter/DataID parameters from a trace without a DBC."""
     results = load_payloads(
-        trace_files, max_frames=max_frames, ids=_parse_ids(ids),
+        trace_files, max_frames=max_frames, ids=parse_ids(ids),
         min_frames=min_frames, max_ids=max_ids)
     if not results:
         click.echo(f"No CAN id with at least {min_frames} frames was found.")
@@ -72,6 +60,18 @@ def infer_cmd(trace_files, ids, max_frames, min_frames, max_ids, json_path):  # 
                    f"{crc.matched}/{crc.total}")
         if crc.dataid is not None:
             click.echo(f"  DataID: {_dataid_text(crc)}")
+        if crc.dataid_list is not None:
+            listing = " ".join(f"{byte:02X}" for byte in crc.dataid_list)
+            suffix = " (ambiguous)" if crc.dataid_list_ambiguous else ""
+            click.echo(f"  DataIDList: {listing}{suffix} "
+                       f"indexed by byte {crc.dataid_index_byte} "
+                       f"{crc.dataid_index_mode}")
+
+    rules = infer_dataid_rules(results)
+    if rules:
+        click.echo("\nDataID rules:")
+        for rule in rules:
+            click.echo(f"  {rule.description} ({rule.matched}/{rule.total})")
 
     if json_path:
         payload = {
@@ -101,10 +101,22 @@ def infer_cmd(trace_files, ids, max_frames, min_frames, max_ids, json_path):  # 
                         "dataid_position": result.crc.dataid_position,
                         "dataid_byte_order": result.crc.dataid_byte_order,
                         "dataid_ambiguous": result.crc.dataid_ambiguous,
+                        "dataid_list": (None if result.crc.dataid_list is None
+                                        else result.crc.dataid_list.hex()),
+                        "dataid_index_byte": result.crc.dataid_index_byte,
+                        "dataid_index_mode": result.crc.dataid_index_mode,
+                        "dataid_list_ambiguous": result.crc.dataid_list_ambiguous,
+                        "linear_consistency": result.crc.linear_consistency,
+                        "reason": result.crc.reason,
                     },
                     "candidates_tried": result.candidates_tried,
                 }
                 for result in results
+            ],
+            "dataid_rules": [
+                {"description": rule.description,
+                 "matched": rule.matched, "total": rule.total}
+                for rule in rules
             ],
         }
         with open(json_path, "w", encoding="utf-8") as handle:

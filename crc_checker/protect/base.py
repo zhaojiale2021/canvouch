@@ -50,3 +50,14 @@ class ProtectionAlgorithm(ABC):
         trace. Stateless algorithms return an empty list.
         """
         return []
+
+
+def filter_by_dlc(protections, dlc: int):
+    """Keep protection groups whose DBC DLC matches the frame.
+
+    A same-ID frame of a different length is a different message (mixed-bus
+    traces); verifying or rewriting it with this group would be wrong.
+    Groups with DLC 0 (unknown) are never gated.
+    """
+    return [protection for protection in protections
+            if not protection.dlc or protection.dlc == dlc]

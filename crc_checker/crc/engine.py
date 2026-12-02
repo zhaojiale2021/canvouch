@@ -133,10 +133,10 @@ class CRCEngine:
                 crc = ((crc << 8) ^ self._table[idx]) & self._mask
         return crc
 
-    def compute_for_frame(self, frame: CanFrame, crc_range: CRCRange,  # pylint: disable=too-many-arguments,too-many-positional-arguments
-                          checksum_start_bit: int, checksum_length: int,
-                          byte_order: str = "little_endian") -> int:  # pylint: disable=unused-argument
-        """Compute CRC for a CAN frame.
+    def input_for_frame(self, frame: CanFrame, crc_range: CRCRange,  # pylint: disable=too-many-arguments,too-many-positional-arguments
+                        checksum_start_bit: int, checksum_length: int,
+                        byte_order: str = "little_endian") -> bytes:  # pylint: disable=unused-argument
+        """Build the byte sequence fed to the CRC for a CAN frame.
 
         The CRC byte itself is excluded from the input data (not zeroed).
         If crc_range.dataid is set, the 16-bit DataID bytes are added
@@ -207,7 +207,14 @@ class CRCEngine:
                 else:
                     compute_bytes = dataid_bytes + compute_bytes
 
-        return self.compute(compute_bytes)
+        return compute_bytes
+
+    def compute_for_frame(self, frame: CanFrame, crc_range: CRCRange,  # pylint: disable=too-many-arguments,too-many-positional-arguments
+                          checksum_start_bit: int, checksum_length: int,
+                          byte_order: str = "little_endian") -> int:
+        """Compute the CRC value for a CAN frame."""
+        return self.compute(self.input_for_frame(
+            frame, crc_range, checksum_start_bit, checksum_length, byte_order))
 
     def _extract_range(self, data: bytes, crc_range: CRCRange, full_length: int,  # pylint: disable=too-many-arguments,too-many-positional-arguments
                        crc_byte_start: int = 0, crc_byte_end: int = 1) -> bytes:

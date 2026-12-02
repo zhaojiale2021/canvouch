@@ -121,6 +121,73 @@ def _check_header_fields(frame: CanFrame, protection: MessageProtection,  # pyli
     return "Ok", ""
 
 
+def resolve_crc_range(frame: CanFrame, protection: MessageProtection,
+                      cs_signal, explicit_range: CRCRange | None = None,
+                      ) -> tuple[CRCRange | None, int | None]:
+    """Resolve the effective CRC range and DataID value for one frame.
+
+    Shared by the verifier and the trace writer/protect helpers so both apply
+    the same auto-detection, segment upgrade, DataIDList selection and
+    DATAID_ALT parity rules.
+
+    Returns:
+        ``(range, selected_dataid)``; ``range`` is None when the frame cannot
+        be resolved (missing DataIDList index or ALT counter).
+    """
+    crc_range = protection.crc_range or explicit_range
+    if crc_range is None:
+        # Auto-detect:
+        # - CAN FD (DLC > 8) with DataID → segment mode (8-byte blocks)
+        # - Standard CAN or no DataID → exclude CRC field (full payload)
+        if protection.dataid is not None and frame.dlc > 8:
+            crc_range = CRCRange.for_segment(
+                cs_signal.start_bit, dataid=protection.dataid)
+        else:
+            crc_range = CRCRange(mode="exclude_crc")
+    elif (crc_range.mode in ("exclude_crc", "full_payload")
+          and protection.dataid is not None and frame.dlc > 8
+          and not crc_range.dataid_mode):
+        # Override: if explicit range is default exclude_crc but we have DataID + CAN FD,
+        # use segment mode instead (the explicit default shouldn't override smarter
+        # behavior). Profiles that name their DataID mode own the layout — a
+        # P11 nibble (or P11 BOTH) frame must keep the profile's range.
+        crc_range = CRCRange.for_segment(
+            cs_signal.start_bit, dataid=protection.dataid,
+            dataid_position=crc_range.dataid_position,
+            dataid_byte_order=crc_range.dataid_byte_order,
+            dataid_width=crc_range.dataid_width,
+            crc_byte_swap=crc_range.crc_byte_swap)
+
+    # Inject DataID into CRC range if available on this protection group.
+    # Profile 2 selects one byte from the per-message DataIDList using the
+    # counter low nibble; other profiles use the configured DataID value.
+    selected_dataid = protection.dataid
+    if (protection.dataid_list is not None
+            and crc_range.dataid_list_index_byte >= 0):
+        index = _dataid_list_index(frame, protection, crc_range, cs_signal)
+        if index is None:
+            return None, None
+        selected_dataid = protection.dataid_list[index]
+    if crc_range.dataid_mode == "alt" and selected_dataid is not None:
+        # DATAID_ALT: low DataID byte on even counters, high byte on odd.
+        counter = _counter_nibble(frame, protection, cs_signal)
+        if counter is None:
+            return None, None
+        selected_dataid = ((selected_dataid & 0xFF) if counter % 2 == 0
+                           else ((selected_dataid >> 8) & 0xFF))
+        crc_range = replace(crc_range, dataid_mode="low")
+    if selected_dataid is not None and crc_range.dataid is None:
+        crc_range = replace(crc_range, dataid=selected_dataid)
+
+    # Propagate DataID position/byte_order from protection-level range
+    if selected_dataid is not None and protection.crc_range:
+        for attr in ("dataid_position", "dataid_byte_order"):
+            p_val = getattr(protection.crc_range, attr)
+            if getattr(crc_range, attr) != p_val:
+                crc_range = replace(crc_range, **{attr: p_val})
+    return crc_range, selected_dataid
+
+
 class CRCVerifier(ProtectionAlgorithm):
     """Verifies CRC/Checksum values in CAN frames.
 
@@ -164,58 +231,11 @@ class CRCVerifier(ProtectionAlgorithm):
             # algorithm lives in per-message config that didn't match).
             return None
 
-        # Determine CRC range: explicit > message-level > auto-detect
-        crc_range = protection.crc_range or self._explicit_range
+        # Determine CRC range + effective DataID (shared with the writers).
+        crc_range, selected_dataid = resolve_crc_range(
+            frame, protection, cs_signal, self._explicit_range)
         if crc_range is None:
-            # Auto-detect:
-            # - CAN FD (DLC > 8) with DataID → segment mode (8-byte blocks)
-            # - Standard CAN or no DataID → exclude CRC field (full payload)
-            if protection.dataid is not None and frame.dlc > 8:
-                crc_range = CRCRange.for_segment(
-                    cs_signal.start_bit, dataid=protection.dataid)
-            else:
-                crc_range = CRCRange(mode="exclude_crc")
-        elif (crc_range.mode in ("exclude_crc", "full_payload")
-              and protection.dataid is not None and frame.dlc > 8
-              and not crc_range.dataid_mode):
-            # Override: if explicit range is default exclude_crc but we have DataID + CAN FD,
-            # use segment mode instead (the explicit default shouldn't override smarter
-            # behavior). Profiles that name their DataID mode own the layout — a
-            # P11 nibble (or P11 BOTH) frame must keep the profile's range.
-            crc_range = CRCRange.for_segment(
-                cs_signal.start_bit, dataid=protection.dataid,
-                dataid_position=crc_range.dataid_position,
-                dataid_byte_order=crc_range.dataid_byte_order,
-                dataid_width=crc_range.dataid_width,
-                crc_byte_swap=crc_range.crc_byte_swap)
-
-        # Inject DataID into CRC range if available on this protection group.
-        # Profile 2 selects one byte from the per-message DataIDList using the
-        # counter low nibble; other profiles use the configured DataID value.
-        selected_dataid = protection.dataid
-        if (protection.dataid_list is not None
-                and crc_range.dataid_list_index_byte >= 0):
-            index = _dataid_list_index(frame, protection, crc_range, cs_signal)
-            if index is None:
-                return None
-            selected_dataid = protection.dataid_list[index]
-        if crc_range.dataid_mode == "alt" and selected_dataid is not None:
-            # DATAID_ALT: low DataID byte on even counters, high byte on odd.
-            counter = _counter_nibble(frame, protection, cs_signal)
-            if counter is None:
-                return None
-            selected_dataid = ((selected_dataid & 0xFF) if counter % 2 == 0
-                               else ((selected_dataid >> 8) & 0xFF))
-            crc_range = replace(crc_range, dataid_mode="low")
-        if selected_dataid is not None and crc_range.dataid is None:
-            crc_range = replace(crc_range, dataid=selected_dataid)
-
-        # Propagate DataID position/byte_order from protection-level range
-        if selected_dataid is not None and protection.crc_range:
-            for attr in ("dataid_position", "dataid_byte_order"):
-                p_val = getattr(protection.crc_range, attr)
-                if getattr(crc_range, attr) != p_val:
-                    crc_range = replace(crc_range, **{attr: p_val})
+            return None
 
         # Engine for this message's params (cached — never rebuilt per frame)
         engine = self.engine if params is self.params else self._engine_for(params)

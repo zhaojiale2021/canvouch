@@ -14,6 +14,7 @@ from crc_checker.crc.presets import get_preset, get_validation, list_presets
 from crc_checker.dbc.parser import parse_dbc
 from crc_checker import __version__
 from cli.infer import infer_cmd
+from cli.protect import protect_cmd, recalc_cmd
 from cli.output import (
     _exit_after_reports,
     _output_report,
@@ -207,6 +208,8 @@ def cli():
 
 
 cli.add_command(infer_cmd)
+cli.add_command(recalc_cmd)
+cli.add_command(protect_cmd)
 
 
 @cli.command(cls=GroupedCommand)

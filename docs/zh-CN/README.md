@@ -119,6 +119,9 @@ docker run --rm -p 8000:8000 canvouch
 | **CI 门禁** | `--fail-on-failure` / `--min-pass-rate`；帧上限截断一定会提示 |
 | **DataID 表** | `.xlsx`、旧版 `.xls` 与预处理 JSON；列布局由 YAML 命名映射提供 |
 | **结果可复现** | CLI 与网页版共用同一个 runner（`crc_checker/verify/runner.py`） |
+| **E2E 状态模型** | CRC/计数器 verdict 带 `Ok` / `OkSomeLost` / `Repeated` / `WrongSequence` / `CrcError` / `DataIdError` / `DataLengthError`，支持 `rc.max_delta` |
+| **保护 / 重算** | `canvouch protect` 计算单帧 checksum；`canvouch recalc` 重写 ASC/BLF 中所有受保护帧的 CRC（支持原地覆盖） |
+| **Web E2E 实验室** | Profile 画廊、可编辑字节网格、protect/verify、CRC 逐步寄存器视图，全部走后端 Python 引擎 |
 
 ## 🧮 支持的算法
 
