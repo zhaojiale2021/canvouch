@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import can
+from can.util import channel2int
 
 from crc_checker.bit_utils import set_signal_bits
 from crc_checker.core.models import CanFrame
 from crc_checker.crc.engine import CRCEngine
-from crc_checker.protect.base import filter_by_dlc
+from crc_checker.protect.base import filter_by_dlc, filter_by_mux
 from crc_checker.protect.checksum import resolve_crc_range
 from crc_checker.trace.reader import open_log_reader
 
@@ -78,13 +79,10 @@ def protect_payload(frame: CanFrame, protections) -> tuple[bytes, int, bool]:  #
     Returns:
         ``(data, checksums_written, converged)``.
     """
-    groups = filter_by_dlc(protections, len(frame.data))
+    groups = filter_by_mux(
+        filter_by_dlc(protections, len(frame.data)), frame.data)
     target = bytearray(frame.data)
-    written = 0
-    for protection in groups:
-        if protection.checksum_signal is not None and \
-                protection.crc_params is not None:
-            written += 1
+    written_groups: set[int] = set()
 
     converged = False
     for _pass in range(_MAX_PASSES):
@@ -99,6 +97,7 @@ def protect_payload(frame: CanFrame, protections) -> tuple[bytes, int, bool]:  #
             if cs_signal is None or result is None:
                 continue
             value, length, start_bit = result
+            written_groups.add(id(protection))
             before = bytes(target)
             set_signal_bits(target, start_bit, length, value,
                             cs_signal.byte_order)
@@ -107,7 +106,7 @@ def protect_payload(frame: CanFrame, protections) -> tuple[bytes, int, bool]:  #
         if not changed:
             converged = True
             break
-    return bytes(target), written, converged
+    return bytes(target), len(written_groups), converged
 
 
 def _writer_for(path: Path):
@@ -116,7 +115,7 @@ def _writer_for(path: Path):
     return can.BLFWriter(str(path))
 
 
-def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: disable=too-many-locals
+def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
                   ids: set[int] | None = None) -> RewriteStats:
     """Rewrite every protected frame in a trace with recalculated checksums.
 
@@ -152,22 +151,33 @@ def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: 
             if message.is_error_frame or message.is_remote_frame:
                 writer.on_message_received(message)
                 continue
+            if message.data is None:
+                writer.on_message_received(message)
+                continue
             stats.frames += 1
             if ids is not None and message.arbitration_id not in ids:
                 writer.on_message_received(message)
                 continue
-            channel = getattr(message, "channel", 0)
-            protections = filter_by_dlc(
-                protection_map.get_protections(
-                    message.arbitration_id, channel),
-                message.dlc)
+            channel = channel2int(getattr(message, "channel", None))
+            if channel is None:
+                channel = 0
+            # Use the actual payload length: python-can readers expose a DLC
+            # *code* for some formats (TRC v2.0 CAN FD), which must not be
+            # compared with the DBC byte size.
+            dlc = len(message.data)
+            protections = filter_by_mux(
+                filter_by_dlc(
+                    protection_map.get_protections(
+                        message.arbitration_id, channel),
+                    dlc),
+                bytes(message.data))
             if not protections:
                 writer.on_message_received(message)
                 continue
             frame = CanFrame(
                 timestamp=message.timestamp,
                 arbitration_id=message.arbitration_id,
-                dlc=message.dlc,
+                dlc=dlc,
                 data=bytes(message.data),
                 is_fd=getattr(message, "is_fd", False),
                 is_extended=message.is_extended_id,

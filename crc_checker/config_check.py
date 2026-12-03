@@ -19,7 +19,10 @@ from pathlib import Path
 import yaml
 
 from crc_checker.config import RunConfig, load_config
-from crc_checker.dataid.mappings import load_dataid_mappings
+from crc_checker.dataid.mappings import (
+    BUILTIN_MAPPINGS, load_dataid_mappings, resolve_mapping,
+)
+from crc_checker.dataid.models import DataIDMap
 from crc_checker.file_types import TRACE_EXTENSIONS
 
 
@@ -41,7 +44,7 @@ def _check_inputs(cfg: RunConfig, issues: list[ConfigIssue]) -> None:
     """DBC and trace paths: existence, types and channel-selection hints."""
     try:
         dbc_paths = cfg.get_dbc_paths()
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         _add(issues, "error", "inputs", f"DBC: {exc}")
     else:
         if not dbc_paths:
@@ -56,7 +59,7 @@ def _check_inputs(cfg: RunConfig, issues: list[ConfigIssue]) -> None:
 
     try:
         trace_paths = cfg.get_trace_paths()
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         _add(issues, "error", "inputs", f"Traces: {exc}")
         return
     if not trace_paths:
@@ -80,9 +83,17 @@ def _check_dataid(cfg: RunConfig, issues: list[ConfigIssue]) -> None:
     otherwise be a false error the run itself never sees).
     """
     if cfg.dataid_json and Path(cfg.dataid_json).is_file():
-        _add(issues, "ok", "dataid",
-             f"dataid.json: {Path(cfg.dataid_json).name} "
-             "(loaded instead of the workbook)")
+        # Existence alone is not enough: the run parses this file, so a bad
+        # JSON document / unsupported format must be a validation error here.
+        try:
+            entries = len(DataIDMap.from_json(cfg.dataid_json))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            _add(issues, "error", "dataid",
+                 f"dataid.json could not be read: {exc}")
+        else:
+            _add(issues, "ok", "dataid",
+                 f"dataid.json: {Path(cfg.dataid_json).name} "
+                 f"({entries} entries, loaded instead of the workbook)")
     else:
         _check_dataid_sources(cfg, issues)
     _check_patterns(cfg, issues)
@@ -160,12 +171,22 @@ def _check_named_mapping(cfg: RunConfig, issues: list[ConfigIssue]) -> None:
     except (OSError, ValueError, yaml.YAMLError) as exc:
         _add(issues, "error", "dataid", f"dataid.mapping: {exc}")
         return
-    if mapping not in mappings:
+    # Runtime lookup order: custom mapping file → built-in table → JSON object.
+    # Validating only the custom table produced false errors for built-ins
+    # when a mapping_file was set, and for inline JSON mappings.
+    available = dict(BUILTIN_MAPPINGS)
+    available.update(mappings)
+    if mapping in available:
+        _add(issues, "ok", "dataid", f"dataid.mapping: {mapping}")
+        return
+    try:
+        resolve_mapping(mapping)
+    except (TypeError, ValueError):
         _add(issues, "error", "dataid",
              f"dataid.mapping '{mapping}' is not defined (available: "
-             f"{', '.join(sorted(mappings))})")
+             f"{', '.join(sorted(available))})")
     else:
-        _add(issues, "ok", "dataid", f"dataid.mapping: {mapping}")
+        _add(issues, "ok", "dataid", "dataid.mapping: inline JSON object")
 
 
 def _check_patterns(cfg: RunConfig, issues: list[ConfigIssue]) -> None:

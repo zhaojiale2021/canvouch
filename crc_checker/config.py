@@ -690,6 +690,10 @@ def load_config(config_path: str) -> RunConfig:
     if not isinstance(cfg.dbcs, list) or not all(
             isinstance(item, str) for item in cfg.dbcs):
         raise ValueError("dbcs must be a path string or a list of path strings")
+    if any(not item.strip() for item in cfg.dbcs):
+        # Path("") is the process CWD: an empty entry silently scans the
+        # current directory for DBCs instead of failing.
+        raise ValueError("dbcs entries must be non-empty paths")
     # Merge all DBCs into a single map instead of per-channel DBC selection
     # (use when every trace channel can carry frames from every DBC)
     raw_merge = data.get("dbc_merge", False)
@@ -704,6 +708,8 @@ def load_config(config_path: str) -> RunConfig:
     if not isinstance(cfg.traces, list) or not all(
             isinstance(item, str) for item in cfg.traces):
         raise ValueError("traces must be a path string or a list of path strings")
+    if any(not item.strip() for item in cfg.traces):
+        raise ValueError("traces entries must be non-empty paths")
 
     if not cfg.dbc and not cfg.dbcs:
         raise ValueError("Config must specify 'dbc' or 'dbcs' path.")
@@ -775,6 +781,11 @@ def load_config(config_path: str) -> RunConfig:
                     _require_int(override[field_name],
                                  f"crc.range_overrides[{key!r}].{field_name}",
                                  minimum=minimum)
+            if ("start_byte" in override and "end_byte" in override
+                    and 0 <= override["end_byte"] <= override["start_byte"]):
+                raise ValueError(
+                    f"crc.range_overrides[{key!r}].end_byte must be greater "
+                    "than start_byte (exclusive)")
         if cfg.crc_preset:
             _optional_type(cfg.crc_preset, str, "crc.preset")
             try:

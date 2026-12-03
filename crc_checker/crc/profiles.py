@@ -310,8 +310,24 @@ def profile_number(text: str) -> int | None:
 
 
 def has_dataid_mode(text: str, mode: str) -> bool:
-    """True for ALT/LOW/NIBBLE as a standalone token ("DATAID_ALT" counts)."""
-    return re.search(rf'(?<![A-Z]){mode}(?![A-Z])', text.upper()) is not None
+    """True for ALT/LOW/NIBBLE as a DataID-mode token.
+
+    Standalone words ("Profile 1A NIBBLE") count, but the same word used to
+    describe the *counter* ("counter in low nibble of byte 1") must not: that
+    wording is common in P01/P11 comments and used to flip the group to the
+    DATAID_NIBBLE/ALT layout, failing every frame.
+    """
+    upper = (text or '').upper()
+    for match in re.finditer(rf'(?<![A-Z]){mode}(?![A-Z])', upper):
+        # The clause leading up to the mode word decides the subject.
+        clause = re.split(r'[.,;:()]', upper[max(0, match.start() - 48):
+                                            match.start()])[-1]
+        if 'DATAID' in clause or 'DATA ID' in clause:
+            return True
+        if 'COUNTER' in clause:
+            continue
+        return True
+    return False
 
 
 def profile_key_from_hint(hint: str) -> str | None:  # pylint: disable=too-many-return-statements
@@ -350,7 +366,7 @@ def is_crc_signal_name(name: str) -> bool:
     return bool(name) and bool(_CRC_SIGNAL_NAME.match(name.strip()))
 
 
-def load_profiles(overrides: dict | None = None) -> dict[str, E2EProfile]:
+def load_profiles(overrides: dict | None = None) -> dict[str, E2EProfile]:  # pylint: disable=too-many-branches
     """Built-in profiles merged with config overrides.
 
     Args:
@@ -390,5 +406,15 @@ def load_profiles(overrides: dict | None = None) -> dict[str, E2EProfile]:
         if not profile.preset:
             raise ValueError(
                 f"profile '{key}': 'preset' is required for a custom profile")
+        try:
+            get_preset(profile.preset)
+        except KeyError as exc:
+            raise ValueError(
+                f"profile '{key}': unknown preset '{profile.preset}'") from exc
+        if (profile.range_mode == "custom_range"
+                and 0 <= profile.range_end <= profile.range_start):
+            raise ValueError(
+                f"profile '{key}': range.end_byte must be greater than "
+                "range.start_byte (exclusive)")
         profiles[profile_key] = profile
     return profiles

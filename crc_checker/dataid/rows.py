@@ -86,16 +86,26 @@ def _auto_detect_columns(mapping: ColumnMapping, header_row: list) -> ColumnMapp
         elif _match(s, lo_patterns):
             lo_col = i
         elif _match(s, did_combined):
-            # Combined DataID column: Hi in this col, Lo in next
+            # Combined DataID column: Hi in this col, Lo in next — but only
+            # for the two-column hi/lo layouts. A single-DataID sheet often
+            # has an unrelated next column ("Cycle Time"), which must not be
+            # mistaken for the low byte.
             hi_col = i
-            lo_col = i + 1
+            lo_col = (i + 1 if mapping.dataid_format in (
+                "hi_lo_two_cols", "two_cols_lsb_first") else -1)
         elif _match(s, ["remark", "remarks", "comment", "comments", "profile", "note"]):
             remark_col = i
 
     # A "(dec)" header declares decimal DataID text — without this the text
-    # "84" would parse as 0x84 and every DataID would be wrong.
+    # "84" would parse as 0x84 and every DataID would be wrong. Only a DataID
+    # header counts: an unrelated "Deceleration" column must not switch the
+    # whole sheet to decimal.
+    def _is_dataid_header(cell) -> bool:
+        text = str(cell).strip().lower()
+        return ("dataid" in text or "data id" in text or "data_id" in text)
+
     dataid_base = 10 if any(
-        isinstance(c, str) and "dec" in str(c).strip().lower()
+        _is_dataid_header(c) and "dec" in str(c).strip().lower()
         for c in header_row) else mapping.dataid_base
 
     return ColumnMapping(
@@ -214,19 +224,26 @@ def _add_dataid_row(row: list, mapping: ColumnMapping, dataid_map: DataIDMap) ->
     if (mapping.col_signal_name < 0 or mapping.col_message_id < 0
             or mapping.col_dataid_hi < 0):
         return False
+    # Only columns this format actually reads are required. In particular a
+    # combined "DataID" header makes auto-detection point col_dataid_lo at the
+    # next column (which may not exist in a single-DataID sheet), and the
+    # remark column is optional — requiring either dropped every data row.
+    two_column_dataid = mapping.dataid_format in (
+        "hi_lo_two_cols", "two_cols_lsb_first")
     max_col_needed = max(
         mapping.col_signal_name,
         mapping.col_message_id,
         mapping.col_dataid_hi,
-        mapping.col_dataid_lo if mapping.col_dataid_lo >= 0 else 0,
-        mapping.col_remark if mapping.col_remark >= 0 else 0,
+        mapping.col_dataid_lo if two_column_dataid and mapping.col_dataid_lo >= 0
+        else 0,
     )
     if len(row) <= max_col_needed:
         return False
 
     signal_name = row[mapping.col_signal_name]
     dataid_hi = row[mapping.col_dataid_hi]
-    dataid_lo = row[mapping.col_dataid_lo] if mapping.col_dataid_lo >= 0 else None
+    dataid_lo = (row[mapping.col_dataid_lo]
+                 if two_column_dataid and mapping.col_dataid_lo >= 0 else None)
 
     # Skip header/sub-header rows
     if dataid_hi is None and dataid_lo is None:

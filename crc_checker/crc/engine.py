@@ -113,8 +113,15 @@ class CRCEngine:
         return crc & mask
 
     def _compute_reflected(self, data: bytes) -> int:
-        """Right-shifting (reflected) CRC computation."""
-        crc = self.params.initial_value & self._mask
+        """Right-shifting (reflected) CRC computation.
+
+        ``initial_value`` follows the Rocksoft catalogue convention (the
+        MSB-first register value), so the LSB-first implementation must start
+        from its bit-reversed form. All shipped reflected presets use 0 or
+        all-ones init (palindromic), which hid this for a long time.
+        """
+        crc = self._reflect_bits(
+            self.params.initial_value, self.params.width) & self._mask
         for byte in data:
             idx = (crc ^ byte) & 0xFF
             crc = ((crc >> 8) ^ self._table[idx]) & self._mask

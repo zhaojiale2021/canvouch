@@ -180,9 +180,17 @@ class RollingCounterVerifier(ProtectionAlgorithm):
                       f"(gap of {delta}, allowed max_delta {max_delta})")
             e2e_status = "OkSomeLost"
         elif actual_value == 0 and prev_value != max_valid:
+            lost = (delta - 1) % span
+            if lost <= max_delta:
+                # A wrap preceded by a lost frame (e.g. 13 -> 0 with max 14
+                # drops the 14) is a sequence gap, not a reset.
+                detail = (f"SKIP: counter jumped from {prev_value} to "
+                          f"{actual_value} (gap of {delta}, expected "
+                          f"{expected_value})")
+            else:
+                detail = (f"RESET: counter wrapped to 0 unexpectedly "
+                          f"(previous was {prev_value}, expected {expected_value})")
             is_pass = False
-            detail = (f"RESET: counter wrapped to 0 unexpectedly "
-                      f"(previous was {prev_value}, expected {expected_value})")
             e2e_status = "WrongSequence"
         else:
             is_pass = False

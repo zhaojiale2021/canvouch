@@ -231,6 +231,8 @@ const dataidListHex = ref('000102030405060708090A0B0C0D0E0F')
 const result = ref(null)
 const error = ref('')
 const busy = ref(false)
+// 请求代次:切换 profile / 重新提交后,旧请求的结果不得回填到新表单。
+let runSeq = 0
 
 const selectedProfile = computed(
   () =>
@@ -270,6 +272,8 @@ function selectProfile(key) {
 }
 
 function onProfileChange() {
+  runSeq += 1
+  busy.value = false
   const profile = selectedProfile.value
   if (profile) crcOffset.value = profile.header_crc_offset
   result.value = null
@@ -367,13 +371,17 @@ async function run(action) {
     payload.dataid_list = list
   }
   busy.value = true
+  const seq = ++runSeq
   try {
-    result.value = await runE2ELab(payload)
+    const next = await runE2ELab(payload)
+    if (seq !== runSeq) return
+    result.value = next
   } catch (err) {
+    if (seq !== runSeq) return
     error.value = err.message
     ElMessage.error(err.message)
   } finally {
-    busy.value = false
+    if (seq === runSeq) busy.value = false
   }
 }
 

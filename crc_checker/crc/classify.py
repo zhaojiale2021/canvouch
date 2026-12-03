@@ -29,8 +29,12 @@ _LITERAL_HEX = re.compile(r'0[xX][0-9A-Fa-f]+')
 _DATAID_RE = re.compile(r'DataID\s*[：:=]?\s*0[xX]([0-9A-Fa-f]+)', re.IGNORECASE)
 # Sum-checksum byte list: "byte1+byte2+…+byte 7" / "Byte0+Byte1+...+Byte6"
 _BYTE_INDEX_RE = re.compile(r'BYTE\s*(\d+)', re.IGNORECASE)
-# Compact range "byte1..7" (end index has no leading "byte").
-_BYTE_RANGE_RE = re.compile(r'BYTE\s*(\d+)\s*\.\.\s*(\d+)', re.IGNORECASE)
+# Compact range "byte1..7" / "byte1...7" / "bytes 1-7" / "byte 1 to 7"
+# (the upper bound often has no "byte" stem).
+_BYTE_RANGE_RE = re.compile(
+    r'BYTES?\s*(\d+)\s*(?:\.{2,}|-|~|TO)\s*(\d+)', re.IGNORECASE)
+# "(... ) and 0xFF" / "... and (0xFF)" — optional parentheses around the mask.
+_AND_MASK_RE = re.compile(r'AND\s*\(?\s*0XFF', re.IGNORECASE)
 
 
 def _profile_key_from_comment(number: int, desc_u: str) -> str:  # pylint: disable=too-many-return-statements
@@ -83,11 +87,13 @@ def classify_crc_algo(comment: str) -> str:  # pylint: disable=too-many-return-s
     # Sum checksums list the participating bytes ("byte0/byte1/...") and AND
     # the result with 0xFF. A checksum may start at byte1 when the CRC sits in
     # byte0, so match any 'BYTE' reference, not just BYTE0. The XOR form wins
-    # over the plain "and 0xFF" form: "XOR 0xFF" means sum then final XOR,
-    # while a bare "and 0xFF" is a plain additive sum.
-    if 'BYTE' in desc_u and 'XOR' in desc_u and '0XFF' in desc_u:
+    # over the plain "and 0xFF" form only when it really is an additive sum
+    # followed by a final XOR ("+ ... XOR 0xFF" or "... AND 0xFF) XOR ..."):
+    # a pure byte-wise XOR with a 0xFF seed must stay XOR8/SEED.
+    if ('BYTE' in desc_u and 'XOR' in desc_u and '0XFF' in desc_u
+            and ('+' in desc or _AND_MASK_RE.search(desc))):
         return 'sum_xor'
-    if 'BYTE' in desc_u and 'AND 0XFF' in desc_u:
+    if 'BYTE' in desc_u and _AND_MASK_RE.search(desc):
         return 'sum'
     if 'BYTE' in desc_u and 'XOR' in desc_u:
         return 'xor_seed'
@@ -122,8 +128,9 @@ def parse_sum_byte_range(comment: str) -> tuple[int, int] | None:
     Returns:
         Inclusive (start_byte, end_byte), or None when the comment lists no bytes.
     """
-    # Compact "byte1..7" range form first (the upper bound has no "byte" stem,
-    # so the plain index regex would miss it and read "1" alone).
+    # Compact "byte1..7" / "bytes 1-7" range form first (the upper bound often
+    # has no "byte" stem, so the plain index regex would miss it and read "1"
+    # alone).
     range_hit = _BYTE_RANGE_RE.search(comment or '')
     if range_hit:
         return (int(range_hit.group(1)), int(range_hit.group(2)))

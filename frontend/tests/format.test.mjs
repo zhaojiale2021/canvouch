@@ -74,4 +74,6 @@ test('formatRate 有失败时不四舍五入成 100.00%', () => {
   assert.equal(formatRate(187556, 187890), '99.82%')
   assert.equal(formatRate(0, 0), '-')
   assert.equal(formatRate(1, null), '-')
+  // 极端计数下六位小数也会进位到 100;有失败就绝不能显示 100%.
+  assert.notEqual(formatRate(999999999, 1000000000), '100.000000%')
 })

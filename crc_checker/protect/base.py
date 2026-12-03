@@ -61,3 +61,33 @@ def filter_by_dlc(protections, dlc: int):
     """
     return [protection for protection in protections
             if not protection.dlc or protection.dlc == dlc]
+
+
+def filter_by_mux(protections, data: bytes):
+    """Keep groups whose multiplexed signals match the frame's selector value.
+
+    A DBC often defines one CRC/counter per mux branch on the same bit range
+    (``CRC_Mux0`` / ``CRC_Mux1``). Without this gate every branch is verified
+    against frames carrying the other branch, producing false CRC errors and
+    bogus counter jumps.
+    """
+    # pylint: disable=import-outside-toplevel
+    from crc_checker.bit_utils import extract_signal_bits
+
+    matched = []
+    for protection in protections:
+        ok = True
+        for signal in (protection.checksum_signal,
+                       protection.rolling_counter_signal):
+            if (signal is None or signal.mux_value is None
+                    or signal.mux_signal is None):
+                continue
+            selector = signal.mux_signal
+            value = extract_signal_bits(
+                data, selector.start_bit, selector.length, selector.byte_order)
+            if value != signal.mux_value:
+                ok = False
+                break
+        if ok:
+            matched.append(protection)
+    return matched

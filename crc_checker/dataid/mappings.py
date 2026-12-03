@@ -43,8 +43,9 @@ class ColumnMapping:  # pylint: disable=too-many-instance-attributes
     dataid_base: int = 16            # Radix for TEXT DataID cells (16 = hex, 10 = decimal)
     signal_name_filter: list[str] | None = None
     use_header_names: bool = False   # If True, col_* fields are header names, not indices
-    # Default filter: common checksum signal prefixes
-    _DEFAULT_FILTER = ("checksum", "crc", "check_sum", "e2e_crc")
+    # Default filter: common checksum signal prefixes/suffixes (patterns.yaml
+    # also recognises the "_chks"/"Chks" spelling used by some OEMs).
+    _DEFAULT_FILTER = ("checksum", "crc", "check_sum", "e2e_crc", "chks")
 
     def __post_init__(self):
         if self.signal_name_filter is None:

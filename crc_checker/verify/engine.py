@@ -6,7 +6,7 @@ from crc_checker.trace.reader import TraceReader
 from crc_checker.dbc.models import DBCProtectionMap
 from crc_checker.verify.cancellation import CancellationToken
 from crc_checker.verify.models import VerifyReport
-from crc_checker.protect.base import filter_by_dlc
+from crc_checker.protect.base import filter_by_dlc, filter_by_mux
 from crc_checker.protect.rolling_counter import RollingCounterVerifier
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ class VerifyEngine:
         """
         return filter_by_dlc(protections, frame.dlc)
 
-    def run(self, reader: TraceReader,  # pylint: disable=too-many-branches,too-many-locals,too-many-arguments,too-many-positional-arguments
+    def run(self, reader: TraceReader,  # pylint: disable=too-many-branches,too-many-locals,too-many-arguments,too-many-positional-arguments,too-many-nested-blocks,too-many-statements
             frame_ids: list[int] | None = None,
             max_frames: int | None = None,
             progress_callback=None,
@@ -73,7 +73,9 @@ class VerifyEngine:
 
         target_ids = set(frame_ids) if frame_ids else set()
         frame_count = 0
+        frame_positions: dict[tuple, int] = {}
 
+        # pylint: disable=too-many-nested-blocks
         for frame in reader.frames():
             # Filter by CAN ID (empty set = no filter)
             if target_ids and frame.arbitration_id not in target_ids:
@@ -103,6 +105,8 @@ class VerifyEngine:
                 if not matched:
                     report.dlc_mismatch_skipped += 1
                 protections = matched
+            if protections:
+                protections = filter_by_mux(protections, frame.data)
             if not protections:
                 if progress_callback:
                     progress_callback(frame_count, None)
@@ -113,8 +117,19 @@ class VerifyEngine:
             # Store frame data for hex-dump display (include channel). Only
             # frames with protection groups can appear in the report, so
             # buffering every ordinary frame wasted memory on large traces.
+            frame_positions.setdefault(
+                (frame.timestamp, frame.arbitration_id, frame.channel),
+                frame_count)
             report.add_frame_data(frame.timestamp, frame.arbitration_id, frame.data,
-                                  channel=frame.channel)
+                                  channel=frame.channel, frame_index=frame_count)
+            # Channel-aware labels: the same ID can come from different DBCs
+            # on different buses (vehicle + radar) with different names.
+            report.set_frame_name(frame.arbitration_id, protections[0].frame_name,
+                                  frame.channel)
+            if protections[0].dbc_source:
+                report.set_frame_dbc_source(frame.arbitration_id,
+                                            protections[0].dbc_source,
+                                            frame.channel)
 
             # Run each algorithm on each protection group
             for prot in protections:
@@ -122,9 +137,19 @@ class VerifyEngine:
                     result = algo.verify(frame, prot)
                     if result is not None:
                         if isinstance(result, list):
+                            for verdict in result:
+                                # A stateful algorithm may emit a verdict from
+                                # an earlier frame alongside the current one;
+                                # stamp each with its own trace position.
+                                verdict.frame_index = frame_positions.get(
+                                    (verdict.timestamp, verdict.frame_id,
+                                     verdict.channel), frame_count)
                             report.verdicts.extend(result)
                             report.total_verdicts += len(result)
                         else:
+                            result.frame_index = frame_positions.get(
+                                (result.timestamp, result.frame_id,
+                                 result.channel), frame_count)
                             report.verdicts.append(result)
                             report.total_verdicts += 1
 
@@ -137,6 +162,12 @@ class VerifyEngine:
         for algo in self.algorithms:
             pending = algo.flush()
             if pending:
+                for verdict in pending:
+                    # Folded verdicts are created inside the stateful algorithm
+                    # and never pass through the per-frame index assignment;
+                    # recover it so the report can find the frame's hex dump.
+                    verdict.frame_index = frame_positions.get(
+                        (verdict.timestamp, verdict.frame_id, verdict.channel), 0)
                 report.verdicts.extend(pending)
                 report.total_verdicts += len(pending)
 

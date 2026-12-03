@@ -82,7 +82,7 @@ def summarize_by_signal(report) -> list[SignalSummary]:
         if row is None:
             row = SignalSummary(
                 frame_id=verdict.frame_id,
-                frame_name=report.get_frame_name(verdict.frame_id),
+                frame_name=report.get_frame_name(verdict.frame_id, channel),
                 channel=channel,
                 signal_name=verdict.signal_name,
                 algorithm=algorithm,
@@ -112,7 +112,7 @@ def summarize_by_frame(report) -> list[FrameSummary]:
         if row is None:
             row = FrameSummary(
                 frame_id=verdict.frame_id,
-                frame_name=report.get_frame_name(verdict.frame_id),
+                frame_name=report.get_frame_name(verdict.frame_id, channel),
                 channel=channel,
             )
             groups[key] = row

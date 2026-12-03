@@ -49,9 +49,12 @@ def crc_steps(params: CRCParams, data: bytes) -> list[dict]:
                       "label": f"XOR 0x{params.final_xor:X}", "crc": value})
         return steps
 
-    value = params.initial_value & mask
-    reflected_poly = _reflect(params.polynomial, params.width)
     width = params.width
+    # ``init`` is the catalogue (MSB-first) value; the right-shifting loop is
+    # the bit-reversed implementation and starts from reflect(init).
+    value = (_reflect(params.initial_value, width) if params.reflect_in
+             else params.initial_value) & mask
+    reflected_poly = _reflect(params.polynomial, width)
     for index, byte in enumerate(data):
         if params.reflect_in:
             value ^= byte

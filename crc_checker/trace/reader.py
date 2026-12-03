@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 import can
-from can.util import dlc2len
+from can.util import channel2int, dlc2len
 from crc_checker.trace.models import CanFrame
 
 logger = logging.getLogger(__name__)
@@ -221,14 +221,26 @@ class TraceReader:
             if msg.data is None:
                 continue
 
+            data = bytes(msg.data)
+            # python-can is inconsistent across readers: CSV/SQLite leave
+            # ``channel`` as None, canutils logs may carry a string name, and
+            # TRC v2.0 stores a DLC *code* (64 bytes -> 15) in ``dlc``. The
+            # report and the DLC gate need a real 0-based int channel and the
+            # actual payload length.
+            channel = channel2int(getattr(msg, 'channel', None))
+            if channel is None:
+                channel = 0
+            # TRC uses CANoe's 1-based bus numbers; ASC/BLF/CSV are 0-based.
+            if channel >= 1 and str(self.file_path).lower().endswith(".trc"):
+                channel -= 1
             yield CanFrame(
                 timestamp=msg.timestamp,
                 arbitration_id=msg.arbitration_id,
-                dlc=msg.dlc,
-                data=bytes(msg.data),
+                dlc=len(data),
+                data=data,
                 is_fd=getattr(msg, 'is_fd', False),
                 is_extended=msg.is_extended_id,
-                channel=getattr(msg, 'channel', 0),
+                channel=channel,
             )
 
     def open(self):

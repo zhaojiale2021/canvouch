@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import codecs
 import logging
+import os
+import tempfile
 from pathlib import Path
 
 import canmatrix
@@ -38,11 +41,17 @@ class DBCParser:
         for p in paths:
             path = Path(p)
             if path.is_dir():
-                dbc_files = sorted(path.glob("*.dbc"))
+                # Case-insensitive: DBC matrices often ship as "NETWORK.DBC"
+                # and a case-sensitive filesystem would otherwise find nothing.
+                dbc_files = sorted(
+                    child for child in path.iterdir()
+                    if child.is_file() and child.suffix.lower() == ".dbc")
                 if not dbc_files:
                     raise FileNotFoundError(f"No .dbc files found in directory: {p}")
                 result.extend(str(f) for f in dbc_files)
             elif path.is_file():
+                if path.suffix.lower() != ".dbc":
+                    raise ValueError(f"Not a .dbc file: {p}")
                 result.append(str(path))
             else:
                 raise FileNotFoundError(f"DBC path not found: {p}")
@@ -62,6 +71,10 @@ class DBCParser:
             ("utf-8", "gbk"), else "latin-1" (never raises).
         """
         raw = Path(dbc_path).read_bytes()
+        if raw.startswith(codecs.BOM_UTF8):
+            # "utf-8" leaves the BOM as U+FEFF on the first line; a DBC whose
+            # first statement is BO_ (no VERSION/NS_) then loses that frame.
+            return "utf-8-sig"
         for encoding in ("utf-8", "gbk"):
             try:
                 raw.decode(encoding)
@@ -70,7 +83,7 @@ class DBCParser:
                 continue
         return "latin-1"
 
-    def parse(self, dbc_path: str) -> DBCProtectionMap:
+    def parse(self, dbc_path: str) -> DBCProtectionMap:  # pylint: disable=too-many-locals
         """Parse a DBC file and build the protection map.
 
         Args:
@@ -83,21 +96,57 @@ class DBCParser:
 
         # Load DBC with canmatrix (loadp returns dict of name->CanMatrix).
         # Pass the detected encoding so non-ASCII comments survive the load.
-        loaded = canmatrix.formats.loadp(
-            dbc_path, dbcImportEncoding=self._detect_encoding(dbc_path))
+        # canmatrix still mis-parses a UTF-8 BOM (the first BO_ line can be
+        # accepted while every following SG_ line is dropped), so strip the
+        # BOM through a temporary copy before handing the file over.
+        raw = Path(dbc_path).read_bytes()
+        parse_path = dbc_path
+        encoding = self._detect_encoding(dbc_path)
+        temp_path = None
+        if raw.startswith(codecs.BOM_UTF8):
+            handle, temp_path = tempfile.mkstemp(suffix=".dbc")
+            with os.fdopen(handle, "wb") as temp:
+                temp.write(raw[len(codecs.BOM_UTF8):])
+            parse_path = temp_path
+            encoding = "utf-8"
+        try:
+            loaded = canmatrix.formats.loadp(
+                parse_path, dbcImportEncoding=encoding)
+        finally:
+            if temp_path:
+                os.unlink(temp_path)
+        if not loaded:
+            raise ValueError(f"Unsupported or empty DBC file: {dbc_path}")
         db = list(loaded.values())[0]
 
         # Convert to frame dicts for resolver
         frames = []
         for frame in db.frames:
+            mux_signal = next(
+                (sig for sig in frame.signals
+                 if getattr(sig, "is_multiplexer", False)), None)
+            mux_info = None
+            if mux_signal is not None:
+                mux_info = {
+                    "name": mux_signal.name,
+                    "start_bit": mux_signal.get_startbit(),
+                    "length": mux_signal.size,
+                    "byte_order": ("little_endian" if mux_signal.is_little_endian
+                                   else "big_endian"),
+                }
             signals = []
             for sig in frame.signals:
+                mux_value = getattr(sig, "multiplex", None)
                 signals.append({
                     "name": sig.name,
                     "start_bit": sig.get_startbit(),
                     "length": sig.size,
                     "byte_order": "little_endian" if sig.is_little_endian else "big_endian",
                     "comment": getattr(sig, "comment", "") or "",
+                    # canmatrix uses int for a multiplexed branch, the string
+                    # "Multiplexor" for the selector itself.
+                    "mux_value": mux_value if isinstance(mux_value, int) else None,
+                    "mux_signal": mux_info if isinstance(mux_value, int) else None,
                 })
             # ``to_compound_integer()`` sets bit 31 for extended (29-bit) frames
             # to flag the length; the trace side uses raw ``arbitration_id``

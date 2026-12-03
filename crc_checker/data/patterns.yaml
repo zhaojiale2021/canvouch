@@ -32,7 +32,7 @@ rolling_counter:
 # Some sensor protocols put the source bus in the signal name
 # ("SGU1_Msg_CheckSum_Can03"). The marker is stripped before matching so the
 # checksum and its counter still pair up.
-bus_suffix: '_Can[0-9]+$'
+bus_suffix: '(?i)_Can[0-9]+$'
 
 # Auto-detection of the dominant naming convention: suffix mode is enabled only
 # when there are no prefix matches and at least this many suffix matches.

@@ -364,6 +364,8 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { downloadReport } from '../api.js'
 import {
   formatDuration,
   formatPercent,
@@ -452,9 +454,13 @@ function rateClass(rate, total = 1) {
   return rate >= 1 ? 'pass' : 'fail'
 }
 
-function openReport() {
-  // 同源下载:后端返回 Content-Disposition 附件。
-  window.location.href = props.result.report_url
+async function openReport() {
+  if (!props.result.report_url) return
+  try {
+    await downloadReport(props.result.report_url)
+  } catch (err) {
+    ElMessage.error(err.message)
+  }
 }
 </script>
 

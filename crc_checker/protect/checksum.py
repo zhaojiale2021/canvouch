@@ -135,6 +135,8 @@ def resolve_crc_range(frame: CanFrame, protection: MessageProtection,
         be resolved (missing DataIDList index or ALT counter).
     """
     crc_range = protection.crc_range or explicit_range
+    dataid_source = (protection.dataid_source or "").lower()
+    weak_dataid = "default" in dataid_source or "fallback" in dataid_source
     if crc_range is None:
         # Auto-detect:
         # - CAN FD (DLC > 8) with DataID → segment mode (8-byte blocks)
@@ -146,11 +148,13 @@ def resolve_crc_range(frame: CanFrame, protection: MessageProtection,
             crc_range = CRCRange(mode="exclude_crc")
     elif (crc_range.mode in ("exclude_crc", "full_payload")
           and protection.dataid is not None and frame.dlc > 8
-          and not crc_range.dataid_mode):
+          and not crc_range.dataid_mode and not weak_dataid):
         # Override: if explicit range is default exclude_crc but we have DataID + CAN FD,
         # use segment mode instead (the explicit default shouldn't override smarter
         # behavior). Profiles that name their DataID mode own the layout — a
         # P11 nibble (or P11 BOTH) frame must keep the profile's range.
+        # A dataid.default / cross-channel fallback is only a guess, so it must
+        # not silently rewrite the configured protected range into one segment.
         crc_range = CRCRange.for_segment(
             cs_signal.start_bit, dataid=protection.dataid,
             dataid_position=crc_range.dataid_position,
@@ -229,6 +233,13 @@ class CRCVerifier(ProtectionAlgorithm):
         if params is None:
             # No CRC configured for this group (RC-only run, or every CRC
             # algorithm lives in per-message config that didn't match).
+            return None
+
+        if cs_signal.start_bit + cs_signal.length > len(frame.data) * 8:
+            # The checksum field lies outside the payload (truncated/padded
+            # frame, or a DBC range bug). Reading it as zeros would compare a
+            # computed CRC against a phantom value — skip instead of emitting
+            # a false verdict (the writer already refuses to write this case).
             return None
 
         # Determine CRC range + effective DataID (shared with the writers).
