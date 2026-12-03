@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
+import struct
 
 import click
 
-from cli.common import parse_ids
+from cli.common import guard_output_path, parse_ids, write_json_output
 from crc_checker.infer import infer_dataid_rules, load_payloads
 
 
@@ -36,9 +36,13 @@ def _dataid_text(candidate) -> str:
               default=None, help="Write the full result as JSON.")
 def infer_cmd(trace_files, ids, max_frames, min_frames, max_ids, json_path):  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     """Infer CRC/counter/DataID parameters from a trace without a DBC."""
-    results = load_payloads(
-        trace_files, max_frames=max_frames, ids=parse_ids(ids),
-        min_frames=min_frames, max_ids=max_ids)
+    guard_output_path(json_path, trace_files)
+    try:
+        results = load_payloads(
+            trace_files, max_frames=max_frames, ids=parse_ids(ids),
+            min_frames=min_frames, max_ids=max_ids)
+    except (OSError, ValueError, TypeError, struct.error, KeyError) as exc:
+        raise click.ClickException(f"Cannot read trace: {exc}") from exc
     if not results:
         click.echo(f"No CAN id with at least {min_frames} frames was found.")
         return
@@ -119,7 +123,5 @@ def infer_cmd(trace_files, ids, max_frames, min_frames, max_ids, json_path):  # 
                 for rule in rules
             ],
         }
-        with open(json_path, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
+        write_json_output(json_path, payload)
         click.echo(f"JSON: {json_path}")

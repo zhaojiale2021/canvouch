@@ -152,6 +152,11 @@ def safe_filename(name: str) -> str:
     """
     base = Path((name or "").replace("\\", "/")).name.strip()
     cleaned = _SAFE_NAME.sub("_", base).strip("._")
+    # Bound the name: filesystems reject names over ~255 bytes (and CJK
+    # characters are 3 bytes each), which used to surface as a 500 on open().
+    if len(cleaned) > 80:
+        suffix = Path(cleaned).suffix[:16]
+        cleaned = cleaned[:80 - len(suffix)] + suffix
     # ``CON``/``NUL.blf``/``COM1`` resolve to devices on Windows, not files.
     if cleaned.split(".", 1)[0].upper() in _WINDOWS_RESERVED:
         cleaned = f"_{cleaned}"
@@ -317,27 +322,35 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         ``_save_upload`` can only count bytes after FastAPI has parsed (and
         Starlette has fully received) the multipart body. Checking the declared
         Content-Length here keeps a single huge upload from filling the temp
-        directory first. Chunked requests have no declared length and still hit
-        the streaming per-file/aggregate caps in ``_save_upload``.
+        directory first. Chunked requests declare no length, so they are
+        rejected outright (411) instead of bypassing the budget.
         """
         if (request.method == "POST"
                 and request.url.path in ("/api/verify", "/api/verify-manual",
                                          "/api/e2e-lab")):
             declared = request.headers.get("content-length")
-            if declared:
-                try:
-                    length = int(declared)
-                except ValueError:
-                    return JSONResponse(status_code=400,
-                                        content={"detail": "Content-Length 无效"})
-                limit = max_request_bytes()
-                if length > limit:
-                    return JSONResponse(
-                        status_code=413,
-                        content={"detail":
-                                 f"本次请求总大小超过上限 "
-                                 f"{limit // (1024 * 1024)}MB,请减少 DBC/日志数量"
-                                 "或截取日志后重试"})
+            if not declared:
+                # A chunked upload has no declared length; Starlette would
+                # spool the whole body before the per-file caps in
+                # _save_upload run, bypassing the request budget.
+                return JSONResponse(
+                    status_code=411,
+                    content={"detail":
+                             "缺少 Content-Length;上传接口不支持分块传输,"
+                             "请使用带 Content-Length 的请求"})
+            try:
+                length = int(declared)
+            except ValueError:
+                return JSONResponse(status_code=400,
+                                    content={"detail": "Content-Length 无效"})
+            limit = max_request_bytes()
+            if length > limit:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail":
+                             f"本次请求总大小超过上限 "
+                             f"{limit // (1024 * 1024)}MB,请减少 DBC/日志数量"
+                             "或截取日志后重试"})
         return await call_next(request)
 
     api.state.job_registry = job_registry
@@ -486,17 +499,21 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
             raise HTTPException(400, f"{label} 文件名重复: {name}")
         limit = max_upload_bytes()
         written = 0
-        with open(target, "wb") as handle:
-            while chunk := await file.read(1024 * 1024):
-                written += len(chunk)
-                if written > limit:
-                    raise HTTPException(
-                        413, f"文件超过上限 {limit // (1024 * 1024)}MB,"
-                             f"请截取日志后重试")
-                if budget is not None:
-                    budget.consume(len(chunk))
-                # Disk I/O is blocking; keep it off the event loop.
-                await run_in_threadpool(handle.write, chunk)
+        try:
+            with open(target, "wb") as handle:
+                while chunk := await file.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > limit:
+                        raise HTTPException(
+                            413, f"文件超过上限 {limit // (1024 * 1024)}MB,"
+                                 f"请截取日志后重试")
+                    if budget is not None:
+                        budget.consume(len(chunk))
+                    # Disk I/O is blocking; keep it off the event loop.
+                    await run_in_threadpool(handle.write, chunk)
+        except OSError as exc:
+            raise HTTPException(
+                400, f"无法保存上传文件 {name}: {exc}") from exc
         if written == 0:
             raise HTTPException(400, f"上传的 {label} 文件为空")
         return target

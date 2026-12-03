@@ -15,6 +15,7 @@ from crc_checker.dbc.parser import parse_dbc
 from crc_checker import __version__
 from cli.infer import infer_cmd
 from cli.protect import protect_cmd, recalc_cmd
+from cli.common import guard_output_path, prepare_output_path
 from cli.output import (
     _exit_after_reports,
     _output_report,
@@ -286,7 +287,8 @@ cli.add_command(protect_cmd)
               help="Table aggregation when --show-all is not set")
 @click.option("--max-report-sections", type=int, default=None,
               help="HTML report frame-section cap (0 = unlimited, default 30000)")
-@click.option("--max-frames", type=int, default=DEFAULT_MAX_FRAMES,
+@click.option("--max-frames", type=click.IntRange(min=0),
+              default=DEFAULT_MAX_FRAMES,
               help="Maximum frames to process (0 = unlimited, default 6000)")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output")
 @click.option("--fail-on-failure", is_flag=True,
@@ -423,6 +425,8 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
             raise
         raise click.UsageError(f"Verification failed: {exc}") from exc
 
+    guard_output_path(json_file or output_file,
+                      list(trace_files) + list(dbc_paths))
     if verbose:
         _echo_verbose_setup(setup, cfg.traces, err=output_fmt == "json",
                             include_protection_count=True)
@@ -522,6 +526,9 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
     except FileNotFoundError as exc:
         raise click.BadParameter(str(exc)) from exc
 
+    guard_output_path(cfg.output_file,
+                      [cfg.dbc, *cfg.dbcs, *trace_paths])
+
     # Everything below (DBC selection → DataID → CRC config → verify) lives in
     # crc_checker.verify.runner so the web API cannot drift from the CLI.
     try:
@@ -600,7 +607,12 @@ def preprocess_dataid(xlsx, sheets, mapping, output, verbose):
         click.echo("Warning: No DataID entries found.", err=True)
 
     parsed_sheets = sheet_list or ["<auto>"]
-    dm.to_json(output, source=xlsx, mapping=mapping, sheets=parsed_sheets)
+    guard_output_path(output, [xlsx])
+    prepare_output_path(output)
+    try:
+        dm.to_json(output, source=xlsx, mapping=mapping, sheets=parsed_sheets)
+    except OSError as exc:
+        raise click.ClickException(f"Cannot write {output}: {exc}") from exc
     click.echo(f"DataID JSON written to {output} ({len(dm)} entries)")
 
 
@@ -610,7 +622,12 @@ def preprocess_dataid(xlsx, sheets, mapping, output, verbose):
 def gen_config_cmd(output_path):
     """Generate an example JSON config file."""
     from crc_checker.config import generate_example_config
-    generate_example_config(output_path)
+    prepare_output_path(output_path)
+    try:
+        generate_example_config(output_path)
+    except OSError as exc:
+        raise click.ClickException(
+            f"Cannot write {output_path}: {exc}") from exc
     click.echo(f"Example config written to {output_path}")
     click.echo(f"Edit it, then: canvouch run -c {output_path}")
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import re
+import zipfile
 
 from crc_checker.dataid.mappings import ColumnMapping, resolve_mapping
 from crc_checker.dataid.models import DataIDMap
@@ -31,7 +32,6 @@ def _parse_xlsx_raw(xlsx_path: str, sheet_name: str,
         raise ValueError(
             f"{xlsx_path}: the description_regex DataID layout requires a "
             "readable .xlsx (openpyxl); the raw fallback cannot parse it.")
-    import zipfile
     import xml.etree.ElementTree as ET
 
     ns = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
@@ -201,9 +201,12 @@ def _parse_description_regex(ws, mapping, dataid_map, sheet_name, wb) -> DataIDM
             if parsed_id is not None:
                 current_msg_id = parsed_id
 
-        # Column D (index 3) typically contains the message name in this layout
-        if len(row) > 3 and row[3] is not None:
-            msg_name = str(row[3]).strip()
+        # Message-name column (default D/index 3); configurable per mapping.
+        name_col = mapping.col_message_name
+        if isinstance(name_col, str):
+            name_col = 3
+        if 0 <= name_col < len(row) and row[name_col] is not None:
+            msg_name = str(row[name_col]).strip()
             if msg_name:
                 current_msg_name = msg_name
 
@@ -224,10 +227,13 @@ def _parse_description_regex(ws, mapping, dataid_map, sheet_name, wb) -> DataIDM
         desc_col = mapping.col_dataid_hi
         if len(row) > desc_col and row[desc_col] is not None:
             desc = str(row[desc_col])
-            did_match = re.search(r'DataID:?\s*(0x[0-9A-Fa-f]+)', desc, re.IGNORECASE)
+            did_match = re.search(
+                r'DataID\s*[：:=]?\s*(0x[0-9A-Fa-f]+)', desc, re.IGNORECASE)
             profile_match = re.search(r'(Profile\s*[0-9A-Za-z]+)', desc, re.IGNORECASE)
 
-            if did_match and 'No AS' not in desc.rsplit('DataID:', 1)[-1][:30]:
+            tail = re.split(r'DataID\s*[：:=]?', desc, maxsplit=1,
+                            flags=re.IGNORECASE)[-1][:30]
+            if did_match and 'No AS' not in tail:
                 did_val = int(did_match.group(1), 16)
                 profile = profile_match.group(1).replace(' ', '') if profile_match else ''
                 dataid_map.add(current_msg_id, signal_name, did_val, profile)
@@ -260,12 +266,15 @@ def get_sheet_names(path: str) -> list[str]:
     """Sheet names of an .xlsx or .xls workbook."""
     if is_xls_file(path):
         return get_xls_sheet_names(path)
-    import zipfile
     import xml.etree.ElementTree as ET
     ns = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
-    with zipfile.ZipFile(path) as zf:
-        wb_tree = ET.parse(zf.open('xl/workbook.xml'))
-        return [s.get('name', '') for s in wb_tree.findall('.//s:sheet', ns)]
+    try:
+        with zipfile.ZipFile(path) as zf:
+            wb_tree = ET.parse(zf.open('xl/workbook.xml'))
+            return [s.get('name', '') for s in wb_tree.findall('.//s:sheet', ns)]
+    except (zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+        raise ValueError(
+            f"Cannot read DataID workbook '{path}': {exc}") from exc
 
 
 def _parse_xls(xls_path: str, sheet_name: str, mapping: ColumnMapping) -> DataIDMap:
@@ -282,7 +291,11 @@ def _parse_xls(xls_path: str, sheet_name: str, mapping: ColumnMapping) -> DataID
             f"'{xls_path}': the description_regex DataID layout requires an "
             ".xlsx workbook (openpyxl). Convert the file to .xlsx.")
     import xlrd
-    book = xlrd.open_workbook(xls_path)
+    try:
+        book = xlrd.open_workbook(xls_path)
+    except (xlrd.XLRDError, OSError, ValueError) as exc:
+        raise ValueError(
+            f"Cannot read DataID workbook '{xls_path}': {exc}") from exc
     if sheet_name not in book.sheet_names():
         available = ", ".join(book.sheet_names())
         raise ValueError(f"Sheet '{sheet_name}' not found. Available: {available}")
@@ -331,20 +344,27 @@ def parse_dataid_xlsx(  # pylint: disable=too-many-locals,too-many-branches,too-
     # Determine sheet name if not provided
     if sheet_name is None:
         # Quick check via raw zip to find sheet names (avoids openpyxl)
-        import zipfile
         import xml.etree.ElementTree as ET
+        if not zipfile.is_zipfile(xlsx_path):
+            raise ValueError(
+                f"Cannot read DataID workbook '{xlsx_path}': not a valid .xlsx "
+                "file (maybe a .xls renamed to .xlsx?)")
         ns_s = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
         # pylint: disable=consider-using-with
-        with zipfile.ZipFile(xlsx_path) as zf:
-            wb_tree = ET.parse(zf.open('xl/workbook.xml'))
-            sheets = wb_tree.findall('.//s:sheet', ns_s)
-            sheet_name = sheets[0].get('name', '') if sheets else "Sheet1"
+        try:
+            with zipfile.ZipFile(xlsx_path) as zf:
+                wb_tree = ET.parse(zf.open('xl/workbook.xml'))
+                sheets = wb_tree.findall('.//s:sheet', ns_s)
+                sheet_name = sheets[0].get('name', '') if sheets else "Sheet1"
+        except (zipfile.BadZipFile, KeyError, ET.ParseError) as exc:
+            raise ValueError(
+                f"Cannot read DataID workbook '{xlsx_path}': {exc}") from exc
 
     # Try openpyxl first, fall back to raw zipfile parsing
     import openpyxl  # pylint: disable=import-outside-toplevel
     try:
         wb = openpyxl.load_workbook(xlsx_path, data_only=True)
-    except (TypeError, KeyError, AttributeError) as e:
+    except (TypeError, KeyError, AttributeError, zipfile.BadZipFile) as e:
         logger.warning(
             "openpyxl failed to load '%s' (%s), falling back to raw parser",
             xlsx_path, e)

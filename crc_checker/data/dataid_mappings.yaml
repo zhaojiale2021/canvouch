@@ -68,6 +68,7 @@ mappings:
     col_dataid_hi: 29
     col_dataid_lo: -1
     col_remark: 29
+    col_message_name: 3
     dataid_format: description_regex
     data_row_start: 1
     message_id_base: 16

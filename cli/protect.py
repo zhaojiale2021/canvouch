@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 import click
 
-from cli.common import parse_ids
+from cli.common import guard_output_path, parse_ids, write_json_output
 from crc_checker.config import load_config
 from crc_checker.core.models import CanFrame
 from crc_checker.protect.base import filter_by_dlc
@@ -24,7 +23,8 @@ def _build_setup(config_path, trace_sample):
     try:
         cfg = load_config(config_path)
         setup = build_protection_map(cfg, trace_sample=trace_sample)
-    except (OSError, ValueError, KeyError, RunnerError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, re.error,
+            RunnerError) as exc:
         raise click.ClickException(str(exc)) from exc
     return cfg, setup
 
@@ -51,7 +51,7 @@ def recalc_cmd(config_path, trace_files, output, ids):  # pylint: disable=too-ma
         traces = list(cfg.traces)
     if not traces:
         raise click.ClickException("No trace configured; pass -t/--trace.")
-    _, setup = _build_setup(config_path, traces)
+    cfg, setup = _build_setup(config_path, traces)
     id_filter = parse_ids(ids)
 
     out = Path(output)
@@ -76,7 +76,8 @@ def recalc_cmd(config_path, trace_files, output, ids):  # pylint: disable=too-ma
     for source, target in targets:
         try:
             stats = rewrite_trace(
-                source, str(target), setup.protection_map, ids=id_filter)
+                source, str(target), setup.protection_map, ids=id_filter,
+                default_params=cfg.build_crc_params())
         except (ValueError, OSError) as exc:
             raise click.ClickException(str(exc)) from exc
         click.echo(f"{source} -> {target}")
@@ -121,7 +122,9 @@ def protect_cmd(config_path, frame_id, payload, channel, trace_files, json_path)
         raise click.BadParameter(
             f"{frame_id!r} is not a CAN id (use 0x123 or 291)") from exc
     data = _parse_payload(payload)
-    _, setup = _build_setup(config_path, list(trace_files) or None)
+    guard_output_path(json_path, [config_path, *trace_files])
+    cfg, setup = _build_setup(config_path, list(trace_files) or None)
+    default_params = cfg.build_crc_params()
     protections = setup.protection_map.get_protections(numeric_id, channel)
     protections = filter_by_dlc(protections, len(data))
     if not protections:
@@ -131,10 +134,11 @@ def protect_cmd(config_path, frame_id, payload, channel, trace_files, json_path)
     frame = CanFrame(timestamp=0.0, arbitration_id=numeric_id,
                      dlc=len(data), data=data, is_fd=len(data) > 8,
                      channel=channel)
-    protected, written, converged = protect_payload(frame, protections)
+    protected, written, converged = protect_payload(
+        frame, protections, default_params)
     groups = []
     for protection in protections:
-        result = expected_checksum(frame, protection)
+        result = expected_checksum(frame, protection, default_params)
         if protection.checksum_signal is None or result is None:
             continue
         groups.append({
@@ -158,13 +162,11 @@ def protect_cmd(config_path, frame_id, payload, channel, trace_files, json_path)
                    "the protected frame may not verify.", err=True)
 
     if json_path:
-        with open(json_path, "w", encoding="utf-8") as handle:
-            json.dump({
-                "frame_id": f"0x{numeric_id:03X}",
-                "channel": channel,
-                "input": " ".join(f"{byte:02X}" for byte in data),
-                "protected": " ".join(f"{byte:02X}" for byte in protected),
-                "groups": groups,
-            }, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
+        write_json_output(json_path, {
+            "frame_id": f"0x{numeric_id:03X}",
+            "channel": channel,
+            "input": " ".join(f"{byte:02X}" for byte in data),
+            "protected": " ".join(f"{byte:02X}" for byte in protected),
+            "groups": groups,
+        })
         click.echo(f"JSON: {json_path}")

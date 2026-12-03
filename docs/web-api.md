@@ -44,7 +44,8 @@ npm run build              # 构建到 frontend/dist,提交 dist 后部署机 gi
 - 上传 1..10 个 DBC、1 个 trace、可选 1 个 DataID 文件（`.json` / `.xlsx` / `.xls`）。
   服务端执行 10 个 DBC 的上限；单文件默认上限 200MB
   （`CANVOUCH_MAX_UPLOAD_MB`），单次请求合计默认上限 400MB
-  （`CANVOUCH_MAX_REQUEST_MB`）。
+  （`CANVOUCH_MAX_REQUEST_MB`）。请求必须带 `Content-Length`；
+  分块传输（chunked）无法在执行前计量，服务端直接返回 411。
 - 在页面上填写 CLI `config.json` 的常用段：`crc`（算法 preset、`byte_swap`、
   `auto_classify`、`profile_by_width`）、`range`、`dataid`（位置/字节序/sheet/映射/
   默认值）、`filter.frame_ids`、`signals` 正则、`rc.max_valid`、`dbc_merge`。
@@ -280,6 +281,7 @@ body 与 `/api/verify` 相同（任务状态提交），使用 `GET /api/jobs/{j
 | 400 | 空文件、文件类型不支持、配置里出现路径字段、帧数上限不是整数、配置/trace 解析失败 |
 | 401 | 设置了 `CANVOUCH_API_TOKEN` 但请求缺少/带错 token |
 | 413 | 单文件超过 `CANVOUCH_MAX_UPLOAD_MB`，或单次请求合计超过 `CANVOUCH_MAX_REQUEST_MB` |
+| 411 | 上传接口缺少 `Content-Length`（不接受分块传输） |
 
 错误体沿用 FastAPI 的 `{"detail": "..."}`。
 

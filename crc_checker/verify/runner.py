@@ -9,7 +9,7 @@ keeps only transport concerns.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from crc_checker.config import RunConfig, apply_crc_config
@@ -72,7 +72,9 @@ class ResolvedGroup:  # pylint: disable=too-many-instance-attributes
     def status(self) -> str:
         """Human-readable outcome of the resolution (what the run will do)."""
         if self.checksum_dropped:
-            return f"{self.skip_reason}; RC still verified"
+            if self.rc_signal:
+                return f"{self.skip_reason}; RC still verified"
+            return f"{self.skip_reason}; no counter to verify"
         if self.skipped:
             return "skipped - skip list"
         if not self.checksum_signal:
@@ -245,13 +247,14 @@ def _apply_dataid(  # pylint: disable=too-many-locals,too-many-branches,too-many
         json_missing = (bool(cfg.dataid_json)
                         and not Path(cfg.dataid_json).exists())
         ch0_map = None
+        applied_keys: set = set()
         for ch, pm in sorted(ch_dbc.items()):
             ch_dbc_name = Path(pm.dbc_paths[0]).name if pm.dbc_paths else ""
             ch_dataid = cfg.load_dataid(dbc_name=ch_dbc_name,
                                         allow_json=not json_missing)
             if ch_dataid and len(ch_dataid) > 0:
                 pm.apply_dataid_map(ch_dataid)
-                entries += len(ch_dataid)
+                applied_keys.update(key for key, _value in ch_dataid.items())
                 if ch == 0:
                     ch0_map = ch_dataid
                 if not sheet and ch_dataid.sheet_name:
@@ -266,7 +269,23 @@ def _apply_dataid(  # pylint: disable=too-many-locals,too-many-branches,too-many
                 fallback += pm.apply_dataid_map_fallback(ch0_map)
             if fallback:
                 notes.append(f"DataID fallback from CH0: {fallback} entries")
-        return entries, sheet, fallback
+        # The map-level fallback (used by channels that first appear after the
+        # sampling window) may not be any channel's winner; it still needs its
+        # DataIDs or those late frames would be verified without one.
+        fallback_map = getattr(protection_map, "fallback", None)
+        mapped_ids = {id(pm) for pm in ch_dbc.values()}
+        if fallback_map is not None and id(fallback_map) not in mapped_ids:
+            fb_name = (Path(fallback_map.dbc_paths[0]).name
+                       if fallback_map.dbc_paths else "")
+            fb_dataid = cfg.load_dataid(dbc_name=fb_name,
+                                        allow_json=not json_missing)
+            if fb_dataid and len(fb_dataid) > 0:
+                fallback_map.apply_dataid_map(fb_dataid)
+                applied_keys.update(
+                    key for key, _value in fb_dataid.items())
+                notes.append(
+                    f"Fallback DBC DataID: {len(fb_dataid)} entries")
+        return len(applied_keys), sheet, fallback
 
     dbc_paths = list(protection_map.dbc_paths)
     if len(dbc_paths) > 1:
@@ -333,7 +352,7 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
     try:
         dbc_maps = parse_all_dbc(dbc_paths, build_patterns(cfg),
                                  naming=cfg.build_naming_patterns())
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         raise RunnerError(str(exc)) from exc
     check_cancelled()
     protection_map, ch_dbc = _select_dbcs(cfg, dbc_maps, trace_sample, notes)
@@ -357,12 +376,6 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
         cfg, protection_map, ch_dbc, notes)
     check_cancelled()
 
-    if cfg.dataid_default is not None:
-        applied = protection_map.apply_dataid_default(cfg.dataid_default)
-        if applied:
-            notes.append(f"DataID default (0x{cfg.dataid_default:04X}): "
-                         f"{applied} groups")
-
     # Snapshot every group before config application: ``crc.skip`` removes
     # objects from the map and comment classification may drop the checksum
     # signal, and the resolved-config view must still be able to name them.
@@ -384,6 +397,15 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
     ):
         if counts.get(key):
             notes.append(f"{label}: {counts[key]} groups")
+
+    # DataID fallback runs *after* comment classification: the workbook and a
+    # DBC comment are explicit per-message values, while dataid.default is a
+    # blanket fallback that must only fill groups still without a DataID.
+    if cfg.dataid_default is not None:
+        applied = protection_map.apply_dataid_default(cfg.dataid_default)
+        if applied:
+            notes.append(f"DataID default (0x{cfg.dataid_default:04X}): "
+                         f"{applied} groups")
 
     resolved_groups: list[ResolvedGroup] = []
     if collect_diagnostics:
@@ -487,11 +509,10 @@ def run_config(cfg: RunConfig, trace_paths: list[str] | None = None,
     Returns:
         (setup, reports) — one report per trace file, in input order.
     """
-    if cfg.crc_auto_classify and not cfg.crc_preset and not cfg.crc_custom:
-        # Comment-driven classification needs a fallback algorithm. Replace
-        # rather than mutate: callers keep the config they passed in.
-        cfg = replace(cfg, crc_preset="CRC8/SAE-J1850")
-
+    # Comment-driven classification gets its fallback from the comment itself
+    # (``build_crc_params_from_comment``); groups without a comment must stay
+    # RC-only instead of being verified against a guessed CRC8 preset. A
+    # global ``crc.preset``/``crc.custom`` still applies as before.
     paths = list(trace_paths) if trace_paths else cfg.get_trace_paths()
     if not paths:
         raise RunnerError("No trace files to verify.")

@@ -14,6 +14,7 @@ from crc_checker.report.trends import (
     RC_Y0,
     RC_Y1,
     _build_rc_charts,
+    _channel_number,
     format_rate,
     rc_sample_stats,
 )
@@ -257,6 +258,7 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
     """Build HTML for one frame: hex dump with highlights + verdict table."""
     if not verdicts:
         return ""
+    channel = _channel_number(channel)
 
     frame_id = verdicts[0].frame_id
     ts = verdicts[0].timestamp
@@ -269,13 +271,21 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
     for v in verdicts:
         if v.start_bit is None or not v.length:
             continue
+        failure_field = getattr(v, "failure_field", None)
+        if not v.is_pass and failure_field:
+            # DataID/length error: the CRC itself matched, so highlight the
+            # offending header field instead of painting the CRC bytes red.
+            field_start, field_size = failure_field
+            for byte_idx in range(field_start, field_start + field_size):
+                if 0 <= byte_idx < dlc:
+                    byte_styles.setdefault(byte_idx, {})["crc"] = "fail"
         for bit_i in range(v.length):
             byte_idx, _ = _bit_to_byte_pos(v.start_bit, bit_i, v.byte_order)
             if 0 <= byte_idx < dlc:
                 if byte_idx not in byte_styles:
                     byte_styles[byte_idx] = {}
                 key = "crc" if v.algorithm == "crc" else "rc"
-                status = "pass" if v.is_pass else "fail"
+                status = ("pass" if v.is_pass or failure_field else "fail")
                 existing = byte_styles[byte_idx].get(key)
                 if existing is None or (existing == "pass" and status == "fail"):
                     byte_styles[byte_idx][key] = status
@@ -714,12 +724,18 @@ document.querySelectorAll('.rc-svg').forEach(svg => {{
     return html
 
 
-def _group_verdicts(verdicts: list) -> dict[tuple[float, int, int], list]:
-    """Group verdicts into frame sections keyed by (timestamp, frame_id, channel)."""
-    grouped: dict[tuple[float, int, int], list] = defaultdict(list)
+def _group_verdicts(verdicts: list) -> dict[tuple, list]:
+    """Group verdicts into frame sections.
+
+    Keyed by ``(timestamp, frame_id, channel, frame_index)``: two distinct
+    frames can share a timestamp on the same channel (merged traces), and a
+    timestamp-only key merged their hex dumps/verdicts into one section.
+    """
+    grouped: dict[tuple, list] = defaultdict(list)
     for verdict in verdicts:
         grouped[(verdict.timestamp, verdict.frame_id,
-                 getattr(verdict, "channel", 0))].append(verdict)
+                 getattr(verdict, "channel", 0),
+                 getattr(verdict, "frame_index", 0))].append(verdict)
     return grouped
 
 
@@ -774,7 +790,8 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
     # frame keeps its passing CRC/RC verdicts too, otherwise the reader cannot
     # tell a wrong CRC with a healthy counter from missing protection data.
     all_grouped = _group_verdicts(report.verdicts)
-    failed_keys = {(v.timestamp, v.frame_id, getattr(v, "channel", 0))
+    failed_keys = {(v.timestamp, v.frame_id, getattr(v, "channel", 0),
+                    getattr(v, "frame_index", 0))
                    for v in report.failed}
 
     def _failing_frames() -> dict[tuple[float, int, int], list]:
@@ -782,6 +799,7 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
                 if key in failed_keys}
 
     grouped = _failing_frames() if only_failures else all_grouped
+    effective_only_failures = only_failures
     if limit and not only_failures and len(grouped) > limit and report.failed:
         # A full per-frame report of a big trace would be hundreds of MB;
         # the failures-only view is what there is to see.
@@ -791,6 +809,7 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
         notes.append(message)
         caller_notes.append(message)
         grouped = _failing_frames()
+        effective_only_failures = True
 
     truncated = bool(limit) and len(grouped) > limit
     if truncated:
@@ -807,15 +826,18 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
 
     # Build frame HTML sections
     frame_sections = []
-    for (ts, fid, ch), f_verdicts in sorted(
-            grouped.items(), key=lambda x: (x[0][1], x[0][0], x[0][2])):
-        fdata = report.get_frame_data(ts, fid, ch)
+    for key, f_verdicts in sorted(
+            grouped.items(), key=lambda x: (x[0][1], x[0][0], x[0][2],
+                                            x[0][3] if len(x[0]) > 3 else 0)):
+        ts, fid, ch = key[0], key[1], key[2]
+        frame_index = key[3] if len(key) > 3 else 0
+        fdata = report.get_frame_data(ts, fid, ch, frame_index)
         if fdata is None:
             continue
         channels.add(ch)
 
-        fname = report.get_frame_name(fid)
-        dbc_src = report.get_frame_dbc_source(fid)
+        fname = report.get_frame_name(fid, ch)
+        dbc_src = report.get_frame_dbc_source(fid, ch)
         section_html = _build_frame_html(
             f_verdicts, fdata, fname, channel=ch, dbc_source=dbc_src
         )
@@ -833,7 +855,8 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
     dbc_display = ", ".join(report.dbc_paths) if report.dbc_paths else report.dbc_path
 
     # RC trends only live on the main file (part 1) — parts stay lean.
-    rc_charts_html = _build_rc_charts(report, only_failures=only_failures)
+    rc_charts_html = _build_rc_charts(
+        report, only_failures=effective_only_failures)
     # DLC gate diagnostics — only shown when the gate actually skipped frames
     dlc_note = (f"DLC 不匹配跳过: {report.dlc_mismatch_skipped} 帧"
                 if report.dlc_mismatch_skipped else "")

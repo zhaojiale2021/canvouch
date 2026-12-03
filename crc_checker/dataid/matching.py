@@ -36,6 +36,7 @@ def match_sheet_to_dbc(dbc_name: str, sheet_names: list[str]) -> str | None:  # 
         return None
 
     best, best_score = None, -1.0
+    best_key = None
     for sname in sheet_names:
         sheet_tokens, sheet_clean = _tokenize(sname)
         # Exact token matches (primary)
@@ -53,8 +54,13 @@ def match_sheet_to_dbc(dbc_name: str, sheet_names: list[str]) -> str | None:  # 
                 if not any(dt in st for st in sheet_tokens if len(st) > len(dt)):
                     bonus += 0.3 * _weight(dt)
         score = exact + bonus
-        if score > best_score:
-            best, best_score = sname, score
+        # On a token tie prefer the live "Config" sheet over "History"/
+        # "Revision": the latter may still contain stale DataIDs.
+        sname_lower = sname.lower()
+        stale = "history" in sname_lower or "revision" in sname_lower
+        key = (score, not stale)
+        if best_key is None or key > best_key:
+            best, best_score, best_key = sname, score, key
 
     # Fallback: if no token match, prefer sheets containing "Config" over "History"
     if best_score <= 0:

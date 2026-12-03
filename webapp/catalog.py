@@ -15,6 +15,7 @@ used.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from dataclasses import dataclass, field
@@ -72,12 +73,31 @@ class Project:  # pylint: disable=too-many-instance-attributes
 
 
 def _read_config(config_path: Path) -> dict:
-    try:
-        with open(config_path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, json.JSONDecodeError):
-        return {}
+    data = None
+    for encoding in ("utf-8", "gbk", "latin-1"):
+        try:
+            with open(config_path, "r", encoding=encoding) as handle:
+                data = json.load(handle)
+            break
+        except UnicodeDecodeError:
+            continue
+        except (OSError, json.JSONDecodeError):
+            return {}
     return data if isinstance(data, dict) else {}
+
+
+def _section(config: dict, key: str) -> dict:
+    """A config section, tolerating a wrong type instead of crashing the scan."""
+    value = config.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _as_path_list(value) -> list:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, list):
+        return value
+    return []
 
 
 def _crc_label(crc: dict) -> str:
@@ -91,7 +111,10 @@ def _crc_label(crc: dict) -> str:
         profiles = ", ".join(sorted(crc.get("profiles") or {})) or "built-in"
         return f"profile by CRC width ({profiles})"
     if crc.get("custom"):
-        return crc["custom"].get("name") or "custom CRC"
+        custom = crc["custom"]
+        if isinstance(custom, dict):
+            return custom.get("name") or "custom CRC"
+        return "custom CRC"
     return crc.get("preset") or "RC only"
 
 
@@ -102,16 +125,20 @@ def _dataid_label(dataid: dict) -> str:
     # Windows path, which would leak the server filesystem layout.
     source = Path(str(dataid.get("json") or dataid.get("xlsx") or "")
                   .replace("\\", "/")).name
-    parts = [p for p in (source, dataid.get("mapping"), dataid.get("position")) if p]
-    return " / ".join(parts) if parts else "yes"
+    mapping = dataid.get("mapping")
+    if isinstance(mapping, dict):
+        # Inline mapping objects are valid config values; join() would raise.
+        mapping = mapping.get("name") or "custom mapping"
+    parts = [p for p in (source, mapping, dataid.get("position")) if p]
+    return " / ".join(str(part) for part in parts) if parts else "yes"
 
 
 def _summarize(config: dict) -> dict:
     """Pick the fields the project picker shows (raw config is not exposed)."""
-    crc = config.get("crc") or {}
-    rng = config.get("range") or {}
-    dataid = config.get("dataid") or {}
-    flt = config.get("filter") or {}
+    crc = _section(config, "crc")
+    rng = _section(config, "range")
+    dataid = _section(config, "dataid")
+    flt = _section(config, "filter")
     raw_max = flt.get("max_frames")
     return {
         "crc": _crc_label(crc),
@@ -126,7 +153,7 @@ def _summarize(config: dict) -> dict:
         "dbc_merge": bool(config.get("dbc_merge")),
         "default_max_frames": (DEFAULT_MAX_FRAMES if raw_max is None
                                else raw_max),
-        "rc_max_valid": (config.get("rc") or {}).get("max_valid"),
+        "rc_max_valid": _section(config, "rc").get("max_valid"),
     }
 
 
@@ -135,7 +162,7 @@ def _list_dbc_names(project_dir: Path, config: dict) -> list[str]:
     configured = []
     if config.get("dbc"):
         configured.append(str(config["dbc"]))
-    configured.extend(str(p) for p in (config.get("dbcs") or []))
+    configured.extend(str(p) for p in _as_path_list(config.get("dbcs")))
     names: list[str] = []
     for raw in configured:
         path = Path(raw)
@@ -192,8 +219,16 @@ def _dir_signature(base: Path) -> tuple:
                 try:
                     stat = child.stat()
                     # Size alongside mtime: on Windows two writes within one
-                    # timer tick (~15ms) can carry the same mtime.
+                    # timer tick (~15ms) can carry the same mtime. config.json
+                    # adds a content hash — Windows st_ctime is creation time,
+                    # so mtime+size alone can still miss a same-size edit.
                     item = (child.name, stat.st_size, stat.st_mtime_ns)
+                    if child.is_file() and child.name == "config.json":
+                        try:
+                            item = (*item, hashlib.sha1(
+                                child.read_bytes()).hexdigest())
+                        except OSError:
+                            item = (*item, "")
                 except OSError:
                     continue
                 if depth > 1 and child.is_dir():
@@ -221,7 +256,7 @@ def _external_dbc_paths(base: Path) -> tuple[Path, ...]:
                 continue
             config = _read_config(config_path)
             configured = ([config["dbc"]] if config.get("dbc") else [])
-            configured.extend(config.get("dbcs") or [])
+            configured.extend(_as_path_list(config.get("dbcs")))
             for raw in configured:
                 path = Path(str(raw))
                 if not path.is_absolute():
@@ -301,6 +336,20 @@ def _scan_projects_uncached(base: Path) -> list[Project]:
         for model_dir in sorted(p for p in entry.iterdir() if p.is_dir()):
             if (model_dir / "config.json").is_file():
                 projects.append(_project_for(entry.name, model_dir))
+    # A flat project can collide with a grouped one when the scan root and a
+    # group share a name (projects/proj vs projects/projects/proj). Keep both
+    # reachable by giving the later duplicate its relative path as id.
+    used: set[str] = set()
+    for project in projects:
+        if project.id in used:
+            relative = project.path.relative_to(base).as_posix()
+            candidate = relative if relative not in used else f"{relative}#2"
+            suffix = 2
+            while candidate in used:
+                suffix += 1
+                candidate = f"{relative}#{suffix}"
+            project.id = candidate
+        used.add(project.id)
     return projects
 
 

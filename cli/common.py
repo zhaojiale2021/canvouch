@@ -2,7 +2,53 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import click
+
+
+def prepare_output_path(path: str) -> Path:
+    """Create the parent directory and return the path (as a Path)."""
+    target = Path(path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise click.ClickException(
+            f"Cannot create output directory for {path}: {exc}") from exc
+    return target
+
+
+def write_text_output(path: str, text: str) -> None:
+    """Write text, creating parent directories and reporting OSError as usage."""
+    target = prepare_output_path(path)
+    try:
+        target.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        raise click.ClickException(f"Cannot write {path}: {exc}") from exc
+
+
+def write_json_output(path: str, payload, indent: int = 2) -> None:
+    """Serialize ``payload`` as JSON to ``path`` with the shared error handling."""
+    write_text_output(path, json.dumps(payload, indent=indent,
+                                       ensure_ascii=False) + "\n")
+
+
+def guard_output_path(output: str, inputs) -> None:
+    """Refuse to overwrite an input file (protect/infer/verify outputs)."""
+    if not output:
+        return
+    target = Path(output).resolve()
+    for item in inputs:
+        if not item:
+            continue
+        try:
+            source = Path(str(item)).resolve()
+        except OSError:
+            continue
+        if source == target:
+            raise click.ClickException(
+                f"Refusing to overwrite input file: {item}")
 
 
 def parse_ids(values) -> set[int] | None:

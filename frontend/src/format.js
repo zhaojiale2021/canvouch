@@ -35,7 +35,10 @@ export function formatRate(passed, total) {
     const text = rate.toFixed(digits)
     if (Number(text) < 100) return `${text}%`
   }
-  return `${rate.toFixed(6)}%`
+  const text = rate.toFixed(6)
+  // Even six decimals can round up at extreme counts; never show 100% while
+  // a failure exists.
+  return Number(text) < 100 ? `${text}%` : '99.999999%'
 }
 
 export function formatTimestamp(seconds) {

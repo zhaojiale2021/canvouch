@@ -81,7 +81,11 @@ function uploadRequest(path, form, { onProgress, signal } = {}) {
     const abort = () => xhr.abort()
     if (signal) {
       if (signal.aborted) {
-        abort()
+        // send() was never called, so onabort would never fire: settle the
+        // promise here instead of leaving the caller hanging forever.
+        const error = new Error('上传已取消')
+        error.name = 'AbortError'
+        reject(error)
         return
       }
       signal.addEventListener('abort', abort, { once: true })
@@ -124,6 +128,38 @@ function uploadRequest(path, form, { onProgress, signal } = {}) {
 
 export function fetchProjects() {
   return request('/api/projects')
+}
+
+/**
+ * 下载 HTML 报告。设置 CANVOUCH_API_TOKEN 后,直接 window.location 跳转不会
+ * 带上 X-API-Token(浏览器导航无法加自定义 header),因此这里用 fetch 取 blob。
+ */
+export async function downloadReport(url, fallbackName = 'crc_report.html') {
+  let response
+  try {
+    response = await fetch(url, { headers: authHeaders() })
+  } catch (err) {
+    throw new Error(`无法连接服务:${err.message}`, { cause: err })
+  }
+  if (!response.ok) {
+    const type = response.headers.get('content-type') || ''
+    const body = type.includes(JSON_TYPE)
+      ? await response.json().catch(() => null)
+      : await response.text()
+    throw new Error(formatApiDetail(errorDetail(body), response.status))
+  }
+  const disposition = response.headers.get('content-disposition') || ''
+  const match = /filename="?([^";]+)"?/i.exec(disposition)
+  const filename = match ? match[1] : fallbackName
+  const blob = await response.blob()
+  const href = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = href
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 0)
 }
 
 export function fetchPresets() {

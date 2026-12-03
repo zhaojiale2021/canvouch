@@ -53,14 +53,16 @@ def _check_header_fields(frame: CanFrame, protection: MessageProtection,  # pyli
                          crc_range: CRCRange, cs_signal) -> tuple[str, str]:
     """Check transmitted E2E header fields (length / DataID / DataID nibble).
 
-    Returns ``("Ok", "")`` or ``(status, detail)`` with an AUTOSAR-style status
-    (``DataLengthError`` / ``DataIdError``). Fields are relative to the E2E
-    header, whose start is derived from the CRC field position.
+    Returns ``("Ok", "", None)`` or ``(status, detail, field)`` with an
+    AUTOSAR-style status (``DataLengthError`` / ``DataIdError``). Fields are
+    relative to the E2E header, whose start is derived from the CRC field
+    position. ``field`` is the ``(byte_offset, byte_size)`` of the offending
+    header field, used by the report to highlight the right bytes.
     """
     header_start = cs_signal.start_bit // 8 - crc_range.header_crc_offset
     data = frame.data
     if header_start < 0 or header_start >= len(data):
-        return "Ok", ""
+        return "Ok", "", None
 
     if crc_range.length_field is not None:
         offset, size = crc_range.length_field
@@ -70,7 +72,7 @@ def _check_header_fields(frame: CanFrame, protection: MessageProtection,  # pyli
             if declared != len(data):
                 return ("DataLengthError",
                         f"DataLengthError: declared length {declared} != "
-                        f"frame length {len(data)}")
+                        f"frame length {len(data)}", (start, size))
 
     # A DataID filled from dataid.default or a cross-channel fallback is a
     # weak guess, not an expected transmitted value; do not turn it into a
@@ -101,7 +103,7 @@ def _check_header_fields(frame: CanFrame, protection: MessageProtection,  # pyli
             if declared != expected:
                 return ("DataIdError",
                         f"DataIdError: DataID 0x{declared:0{width}X} != "
-                        f"configured 0x{expected:0{width}X}")
+                        f"configured 0x{expected:0{width}X}", (start, size))
 
     nibble_offset = crc_range.dataid_nibble_offset
     if nibble_offset < 0 and crc_range.dataid_mode == "nibble":
@@ -117,8 +119,8 @@ def _check_header_fields(frame: CanFrame, protection: MessageProtection,  # pyli
                 return ("DataIdError",
                         "DataIdError: DataID nibble "
                         f"0x{actual_nibble:X} != configured "
-                        f"0x{expected_nibble:X}")
-    return "Ok", ""
+                        f"0x{expected_nibble:X}", (index, 1))
+    return "Ok", "", None
 
 
 def resolve_crc_range(frame: CanFrame, protection: MessageProtection,
@@ -135,6 +137,8 @@ def resolve_crc_range(frame: CanFrame, protection: MessageProtection,
         be resolved (missing DataIDList index or ALT counter).
     """
     crc_range = protection.crc_range or explicit_range
+    dataid_source = (protection.dataid_source or "").lower()
+    weak_dataid = "default" in dataid_source or "fallback" in dataid_source
     if crc_range is None:
         # Auto-detect:
         # - CAN FD (DLC > 8) with DataID → segment mode (8-byte blocks)
@@ -146,11 +150,13 @@ def resolve_crc_range(frame: CanFrame, protection: MessageProtection,
             crc_range = CRCRange(mode="exclude_crc")
     elif (crc_range.mode in ("exclude_crc", "full_payload")
           and protection.dataid is not None and frame.dlc > 8
-          and not crc_range.dataid_mode):
+          and not crc_range.dataid_mode and not weak_dataid):
         # Override: if explicit range is default exclude_crc but we have DataID + CAN FD,
         # use segment mode instead (the explicit default shouldn't override smarter
         # behavior). Profiles that name their DataID mode own the layout — a
         # P11 nibble (or P11 BOTH) frame must keep the profile's range.
+        # A dataid.default / cross-channel fallback is only a guess, so it must
+        # not silently rewrite the configured protected range into one segment.
         crc_range = CRCRange.for_segment(
             cs_signal.start_bit, dataid=protection.dataid,
             dataid_position=crc_range.dataid_position,
@@ -231,6 +237,13 @@ class CRCVerifier(ProtectionAlgorithm):
             # algorithm lives in per-message config that didn't match).
             return None
 
+        if cs_signal.start_bit + cs_signal.length > len(frame.data) * 8:
+            # The checksum field lies outside the payload (truncated/padded
+            # frame, or a DBC range bug). Reading it as zeros would compare a
+            # computed CRC against a phantom value — skip instead of emitting
+            # a false verdict (the writer already refuses to write this case).
+            return None
+
         # Determine CRC range + effective DataID (shared with the writers).
         crc_range, selected_dataid = resolve_crc_range(
             frame, protection, cs_signal, self._explicit_range)
@@ -273,12 +286,13 @@ class CRCVerifier(ProtectionAlgorithm):
         is_pass = expected_value == actual_value
         e2e_status = "Ok" if is_pass else "CrcError"
         detail = ""
+        failure_field = None
         if not is_pass:
             detail = (f"CRC mismatch in {protection.frame_name} "
                       f"({protection.pair_suffix}): "
                       f"expected 0x{expected_value:02X}, got 0x{actual_value:02X}")
         else:
-            field_status, field_detail = _check_header_fields(
+            field_status, field_detail, failure_field = _check_header_fields(
                 frame, protection, crc_range, cs_signal)
             if field_status != "Ok":
                 is_pass = False
@@ -303,4 +317,5 @@ class CRCVerifier(ProtectionAlgorithm):
             crc_algorithm=params.name,
             e2e_status=e2e_status,
             channel=frame.channel,
+            failure_field=failure_field,
         )

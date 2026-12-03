@@ -13,6 +13,9 @@ class SignalInfo:
     start_bit: int           # bit position within payload
     length: int              # bit length (8 for CRC8, 4 for RC)
     byte_order: str = "little_endian"  # "little_endian" or "big_endian"
+    # Multiplexed signals only apply when the multiplexor carries this value.
+    mux_value: int | None = None
+    mux_signal: "SignalInfo | None" = None
 
 
 @dataclass
@@ -286,6 +289,14 @@ class DBCProtectionMap(ProtectionMapOps):
                     prot.checksum_signal = None
                     applied += 1
                     continue
+                if algo == 'crc8' and prot.e2e_profile and prot.crc_params is not None:
+                    # A generic "CRC"/"Checksum" mention only restates that the
+                    # signal is a checksum; it must not downgrade a profile that
+                    # was selected from the signal width. In particular a
+                    # 16-bit P05 group would otherwise become CRC8/SAE-J1850
+                    # over the global range and fail on every frame.
+                    if prot.crc_params.width != 8:
+                        continue
                 if prot.e2e_profile and fallback_range is not None:
                     # Width-selected profile was a guess; the comment now
                     # decides the algorithm, so its range/layout no longer
@@ -414,10 +425,19 @@ class DBCProtectionMap(ProtectionMapOps):
                 profile = ""
                 matched_name = ""
 
-                # Strategy 0: normalized checksum signal name (multi-CRC:
+                # Strategy 0: exact checksum signal name match (more specific
+                # than the normalized match below — both may exist with
+                # different values after merging several workbook sheets).
+                if prot.checksum_signal:
+                    dataid, profile = _try_lookup(
+                        prot.frame_id, prot.checksum_signal.name)
+                    if dataid is not None:
+                        matched_name = prot.checksum_signal.name
+
+                # Strategy 1: normalized checksum signal name (multi-CRC:
                 # the DataID Remark holds "CCU_1_CRC2", the DBC signal is
                 # "CCU_1_CRC_2" — same name modulo underscores/case)
-                if prot.checksum_signal:
+                if dataid is None and prot.checksum_signal:
                     dataid = dataid_map.get_normalized(
                         prot.frame_id, prot.checksum_signal.name)
                     if dataid is not None:
@@ -425,26 +445,26 @@ class DBCProtectionMap(ProtectionMapOps):
                             prot.frame_id, prot.checksum_signal.name) or ""
                         matched_name = prot.checksum_signal.name
 
-                # Strategy 1: exact checksum signal name match
-                if dataid is None:
-                    dataid, profile = _try_lookup(prot.frame_id, prot.checksum_signal.name)
-                    if dataid is not None:
-                        matched_name = prot.checksum_signal.name
-
-                # Strategy 2: match by frame/message name
-                if dataid is None and prot.frame_name:
-                    dataid, profile = _try_lookup(prot.frame_id, prot.frame_name)
-                    if dataid is not None:
-                        matched_name = prot.frame_name
-
-                # Strategy 3: match by pair_suffix
+                # Strategy 2: match by pair_suffix. More specific than the
+                # frame name: a multi-CRC message may have a different DataID
+                # per instance, and the pair suffix identifies the instance.
                 if dataid is None and prot.pair_suffix:
                     dataid, profile = _try_lookup(prot.frame_id, prot.pair_suffix)
                     if dataid is not None:
                         matched_name = prot.pair_suffix
 
-                # Strategy 4: fuzzy substring match in reverse index
-                if dataid is None and prot.frame_id in rev_index:
+                # Strategy 3: match by frame/message name
+                if dataid is None and prot.frame_name:
+                    dataid, profile = _try_lookup(prot.frame_id, prot.frame_name)
+                    if dataid is not None:
+                        matched_name = prot.frame_name
+
+                # Strategy 4: fuzzy substring match in reverse index. Only for
+                # messages with a single protection group: on a multi-CRC
+                # message a workbook entry named after one instance must not
+                # be handed to the other instances.
+                if (dataid is None and prot.frame_id in rev_index
+                        and prot.frame_protection_count <= 1):
                     fname = prot.frame_name.lower()
                     for sig, did, prof in rev_index[prot.frame_id]:
                         sig_lower = sig.lower()
@@ -809,6 +829,11 @@ class ChannelProtectionMap(ProtectionMapOps):
     def set_fallback(self, pm: DBCProtectionMap):
         """Set fallback DBC for channels without an explicit mapping."""
         self._fallback = pm
+
+    @property
+    def fallback(self) -> DBCProtectionMap | None:
+        """DBC used for channels that first appear after the sampling window."""
+        return self._fallback
 
     def _maps(self) -> list[DBCProtectionMap]:
         """Every distinct underlying map (fallback included once)."""

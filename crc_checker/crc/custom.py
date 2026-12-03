@@ -29,6 +29,16 @@ def _as_int(value, default, label="value"):
     return value
 
 
+def _as_bool(value, default, label="value"):
+    """Accept only a JSON boolean (no string/number truthiness coercion)."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    raise ValueError(
+        f"crc.custom.{label} must be true or false (got {value!r})")
+
+
 def parse_custom_crc(data: dict) -> CRCParams:
     """Build :class:`CRCParams` from a ``crc.custom`` JSON object.
 
@@ -39,13 +49,19 @@ def parse_custom_crc(data: dict) -> CRCParams:
     if missing:
         raise ValueError(
             "crc.custom is missing required field(s): " + ", ".join(sorted(missing)))
+    # Presence alone is not enough: ``null`` would silently fall back to the
+    # defaults (width 8 / poly 0) and compute a different checksum.
+    if data["width"] is None:
+        raise ValueError("crc.custom.width is required and must not be null")
+    if data["poly"] is None:
+        raise ValueError("crc.custom.poly is required and must not be null")
     return CRCParams(
         width=_as_int(data["width"], 8, "width"),
         polynomial=_as_int(data["poly"], 0, "poly"),
         initial_value=_as_int(data.get("init"), 0, "init"),
         final_xor=_as_int(data.get("xor"), 0, "xor"),
-        reflect_in=bool(data.get("reflect_in", False)),
-        reflect_out=bool(data.get("reflect_out", False)),
+        reflect_in=_as_bool(data.get("reflect_in"), False, "reflect_in"),
+        reflect_out=_as_bool(data.get("reflect_out"), False, "reflect_out"),
         name=str(data.get("name", "custom")),
         checksum_type=str(data.get("type", "crc")),
     )

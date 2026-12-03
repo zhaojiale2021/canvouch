@@ -71,7 +71,8 @@ class VerificationJob:  # pylint: disable=too-many-instance-attributes
 def _serialized_size(value) -> int:
     """Best-effort byte size of a JSON-serialisable value (0 if it is not)."""
     try:
-        return len(json.dumps(value, ensure_ascii=False, default=str))
+        return len(json.dumps(value, ensure_ascii=False,
+                              default=str).encode("utf-8"))
     except (TypeError, ValueError):
         return 0
 
@@ -174,6 +175,7 @@ class JobRegistry:
             if job.token.is_cancelled:
                 job.status = "cancelled"
                 job.error = "任务已取消"
+                job.finished_at = time.monotonic()
                 return False
             job.status = "running"
             return True
@@ -212,6 +214,7 @@ class JobRegistry:
                 job.status = "cancelled"
                 job.error = "任务已取消"
                 job.result = None
+                job.finished_at = time.monotonic()
                 return False
             publish()
             job.status = "succeeded"
@@ -322,7 +325,7 @@ def _rc_trend_rows(report: VerifyReport) -> list[dict]:
             "signal": sig,
             "frame_id": fid,
             "frame_id_hex": f"0x{fid:03X}",
-            "frame_name": report.get_frame_name(fid),
+            "frame_name": report.get_frame_name(fid, ch),
             "channel": ch,
             "bit_max": (1 << meta.get("length", 4)) - 1,
             "max_valid": meta.get("max_valid"),
@@ -346,10 +349,11 @@ def _verdict_row(verdict: VerifyVerdict, report: VerifyReport) -> dict:
     return {
         "frame_id": verdict.frame_id,
         "frame_id_hex": f"0x{verdict.frame_id:03X}",
-        "frame_name": report.get_frame_name(verdict.frame_id),
+        "frame_name": report.get_frame_name(verdict.frame_id, verdict.channel),
         "timestamp": verdict.timestamp,
         "channel": verdict.channel,
-        "dbc_source": report.get_frame_dbc_source(verdict.frame_id),
+        "dbc_source": report.get_frame_dbc_source(verdict.frame_id,
+                                                  verdict.channel),
         "signal": verdict.signal_name,
         "algorithm": verdict.algorithm,
         "crc_algorithm": verdict.crc_algorithm,
@@ -397,8 +401,8 @@ def _frame_rows(report: VerifyReport) -> tuple[list[dict], bool]:
             frame = {
                 "frame_id": frame_id,
                 "frame_id_hex": f"0x{frame_id:03X}",
-                "frame_name": report.get_frame_name(frame_id),
-                "dbc_source": report.get_frame_dbc_source(frame_id),
+                "frame_name": report.get_frame_name(frame_id, channel),
+                "dbc_source": report.get_frame_dbc_source(frame_id, channel),
                 "channel": channel,
                 "total": 0, "pass": 0, "fail": 0,
                 "signals": {},
@@ -790,7 +794,12 @@ class RunStore:
                 match = re.fullmatch(rf"{re.escape(run_id)}_p(\d+)", filename)
                 if match is None:
                     return None
-                part_no = int(match.group(1))
+                try:
+                    part_no = int(match.group(1))
+                except ValueError:
+                    # Python refuses int() above ~4300 digits; that is a 404,
+                    # not a server error.
+                    return None
                 path = path.with_name(f"{run_id}_p{part_no}.html")
                 label = f"crc_report_{run_id}_p{part_no}.html"
 

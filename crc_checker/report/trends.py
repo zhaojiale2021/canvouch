@@ -183,7 +183,8 @@ def format_rate(passed: int, total: int) -> str:
         text = f"{rate:.{digits}f}"
         if float(text) < 100:
             return f"{text}%"
-    return f"{rate:.6f}%"
+    text = f"{rate:.6f}"
+    return f"{text}%" if float(text) < 100 else "99.999999%"
 
 
 def _rc_error_stats(errors: int, episodes: int) -> str:
@@ -201,6 +202,14 @@ def _rc_error_stats(errors: int, episodes: int) -> str:
 
 
 # pylint: disable=too-many-locals
+def _channel_number(value) -> int:
+    """Coerce a trace channel to a display integer (None/str -> best effort)."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
                      signal_name: str = "") -> str:
     """One RC signal's SVG line chart: value over precise time, errors highlighted."""
@@ -332,10 +341,12 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
 
     cards = []
     for fid, sig, ch_lists, _total_errors in entries:
-        fname = report.get_frame_name(fid)
-        name_html = f'<span class="frame-name">({escape(fname)})</span>' if fname else ""
         for ch, points in sorted(ch_lists):
+            fname = report.get_frame_name(fid, ch)
+            name_html = (f'<span class="frame-name">({escape(fname)})</span>'
+                         if fname else "")
             meta = report.rc_series_meta.get((fid, ch, sig), {})
+            ch_num = _channel_number(ch)
             length = meta.get("length", 4)
             max_valid = meta.get("max_valid")
             bit_max = (1 << length) - 1
@@ -359,7 +370,7 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
         <span class="id">0x{fid:03X}</span>
         <span class="name">{escape(sig)}</span>
         {name_html}
-        <span class="channel-tag channel-{ch % 4}">CH{ch}</span>
+        <span class="channel-tag channel-{ch_num % 4}">CH{ch_num}</span>
         <span class="stats">{_rc_error_stats(errors, episodes)}
           · 采样: {samples}</span>
       </div>

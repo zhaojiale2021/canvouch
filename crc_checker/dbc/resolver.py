@@ -15,6 +15,7 @@ import re
 
 from crc_checker.dbc.models import SignalInfo, MessageProtection, DBCProtectionMap
 from crc_checker.patterns import DEFAULT_NAMING, NamingPatterns, join_patterns
+from crc_checker.regex_safety import compile_pattern
 
 logger = logging.getLogger("crc_checker")
 
@@ -57,9 +58,9 @@ class SignalResolver:
         patterns = patterns or {}
         self._custom_checksum = patterns.get("checksum") or None
         self._custom_rc = patterns.get("rolling_counter") or None
-        self._checksum_re = (re.compile(self._custom_checksum)
+        self._checksum_re = (compile_pattern(self._custom_checksum)
                              if self._custom_checksum else None)
-        self._rc_re = (re.compile(self._custom_rc)
+        self._rc_re = (compile_pattern(self._custom_rc)
                        if self._custom_rc else None)
 
     @staticmethod
@@ -193,11 +194,14 @@ class SignalResolver:
             checksum_comments: dict[str, str] = {}
 
             for sig in frame.get("signals", []):
+                mux_meta = sig.get("mux_signal")
                 sig_info = SignalInfo(
                     name=sig["name"],
                     start_bit=sig.get("start_bit", 0),
                     length=sig.get("length", 0),
                     byte_order=sig.get("byte_order", "little_endian"),
+                    mux_value=sig.get("mux_value"),
+                    mux_signal=(SignalInfo(**mux_meta) if mux_meta else None),
                 )
                 if self.is_checksum_signal(sig["name"]):
                     checksum_signals.append(sig_info)

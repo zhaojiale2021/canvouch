@@ -13,6 +13,7 @@ from pathlib import Path
 
 import click
 
+from cli.common import prepare_output_path, write_text_output
 from crc_checker.report.html import write_html
 from crc_checker.report.serializer import reports_to_dict
 from crc_checker.report.summary import summarize_by_frame, summarize_by_signal
@@ -49,8 +50,12 @@ def _output_report(report, output_fmt: str, output_file: str,
     if output_fmt == "html":
         path = output_file or "crc_report.html"
         written: list[str] = []
-        note = write_html(report, path, only_failures, max_sections=max_sections,
-                          written_paths=written)
+        try:
+            prepare_output_path(path)
+            note = write_html(report, path, only_failures,
+                              max_sections=max_sections, written_paths=written)
+        except OSError as exc:
+            raise click.ClickException(f"Cannot write {path}: {exc}") from exc
         if note:
             click.echo(f"Report restricted: {note}")
         click.echo(f"HTML: {path}")
@@ -94,7 +99,7 @@ def _print_json_reports(reports, output_path: str | None = None,
                 **reports_to_dict(reports, only_failures=only_failures)}
     output = json.dumps(document, ensure_ascii=False, indent=2)
     if output_path:
-        Path(output_path).write_text(output + "\n", encoding="utf-8")
+        write_text_output(output_path, output + "\n")
     else:
         click.echo(output)
 

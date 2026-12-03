@@ -30,6 +30,11 @@ class VerifyVerdict:  # pylint: disable=too-many-instance-attributes
     e2e_status: str = ""
     repeat_count: int = 1           # Consecutive failing frames folded into this verdict
     channel: int = 0                # Trace channel the frame came from
+    frame_index: int = 0            # 1-based trace position (disambiguates duplicate timestamps)
+    # For DataIdError/DataLengthError: (byte offset, byte size) of the
+    # offending header field, so the report highlights the header byte rather
+    # than painting the (correct) CRC bytes red.
+    failure_field: tuple[int, int] | None = None
 
     def __str__(self) -> str:
         status = "PASS" if self.is_pass else "FAIL"
@@ -50,10 +55,10 @@ class VerifyReport:  # pylint: disable=too-many-instance-attributes
     dlc_mismatch_skipped: int = 0                   # frames skipped by the DLC gate
     frames_truncated: bool = False                  # stopped at the frame cap
     frame_limit: int | None = None                  # the cap that was hit
-    _frame_data: dict = field(default_factory=dict)  # (channel, timestamp, frame_id) -> bytes
-    _frame_names: dict = field(default_factory=dict)  # frame_id -> frame_name
-    _frame_channels: dict = field(default_factory=dict)  # (channel, timestamp, frame_id) -> channel
-    _frame_dbc_sources: dict = field(default_factory=dict)  # frame_id -> dbc_source
+    _frame_data: dict = field(default_factory=dict)  # (ch, ts, id, index) -> bytes
+    _frame_names: dict = field(default_factory=dict)  # (frame_id, channel) -> frame_name
+    _frame_channels: dict = field(default_factory=dict)  # (ch, ts, id, index) -> ch
+    _frame_dbc_sources: dict = field(default_factory=dict)  # (frame_id, channel) -> dbc_source
     # (frame_id, channel, signal_name) -> [(timestamp, value, is_pass, category)]
     # Every frame's RC value, recorded per-run — the source for the trend charts.
     # category is "STALE"/"RESET"/"INVALID"/"SKIP" on failures, "" otherwise.
@@ -61,42 +66,82 @@ class VerifyReport:  # pylint: disable=too-many-instance-attributes
     # (frame_id, channel, signal_name) -> {"length": bit length, "max_valid": wrap limit}
     rc_series_meta: dict = field(default_factory=dict)
 
-    def add_frame_data(self, timestamp: float, frame_id: int, data: bytes,
-                       channel: int = 0):
+    def add_frame_data(self, timestamp: float, frame_id: int, data: bytes,  # pylint: disable=too-many-arguments,too-many-positional-arguments
+                       channel: int = 0, frame_index: int = 0):
         """Store raw frame data and channel for hex-dump display.
 
         The channel is part of the key: the same frame ID can appear on several
         channels at the same timestamp (gateway / mixed-format traces), and
         keying without it made one channel's bytes overwrite the other's.
+        ``frame_index`` disambiguates two distinct frames that share a
+        timestamp on the same channel.
         """
-        self._frame_data[(channel, timestamp, frame_id)] = data
-        self._frame_channels[(channel, timestamp, frame_id)] = channel
+        key = (channel, timestamp, frame_id, frame_index)
+        self._frame_data[key] = data
+        self._frame_channels[key] = channel
 
     def get_frame_data(self, timestamp: float, frame_id: int,
-                       channel: int = 0) -> bytes | None:
-        """Get raw frame data by (channel, timestamp, frame_id) key."""
-        return self._frame_data.get((channel, timestamp, frame_id))
+                       channel: int = 0, frame_index: int = 0) -> bytes | None:
+        """Get raw frame data by (channel, timestamp, frame_id, position) key."""
+        return self._frame_data.get((channel, timestamp, frame_id, frame_index))
 
     def get_frame_channel(self, timestamp: float, frame_id: int,
-                          channel: int = 0) -> int:
+                          channel: int = 0, frame_index: int = 0) -> int:
         """Get the stored channel for a frame (defaults to ``channel``)."""
-        return self._frame_channels.get((channel, timestamp, frame_id), channel)
+        return self._frame_channels.get(
+            (channel, timestamp, frame_id, frame_index), channel)
 
-    def set_frame_dbc_source(self, frame_id: int, dbc_source: str):
-        """Store which DBC file a frame's protection group came from."""
-        self._frame_dbc_sources[frame_id] = dbc_source
+    def set_frame_dbc_source(self, frame_id: int, dbc_source: str,
+                             channel: int | None = None):
+        """Store which DBC file a frame's protection group came from.
 
-    def get_frame_dbc_source(self, frame_id: int) -> str:
-        """Get source DBC filename for a frame."""
-        return self._frame_dbc_sources.get(frame_id, "")
+        The channel is part of the key: the same CAN ID may come from two
+        different DBCs on two buses (vehicle + radar), and a frame-id-only key
+        displayed one bus's source for both.
+        """
+        self._frame_dbc_sources[(frame_id, channel)] = dbc_source
 
-    def set_frame_name(self, frame_id: int, name: str):
-        """Store frame name from DBC."""
-        self._frame_names[frame_id] = name
+    def get_frame_dbc_source(self, frame_id: int,
+                             channel: int | None = None) -> str:
+        """Get source DBC filename for a frame on ``channel`` (id-only fallback)."""
+        if channel is not None:
+            source = self._frame_dbc_sources.get((frame_id, channel))
+            if source:
+                return source
+        return self._frame_dbc_sources.get((frame_id, None), "")
 
-    def get_frame_name(self, frame_id: int) -> str:
-        """Get human-readable frame name from DBC."""
-        return self._frame_names.get(frame_id, "")
+    def set_frame_name(self, frame_id: int, name: str,
+                       channel: int | None = None):
+        """Store frame name from DBC (per channel when known)."""
+        self._frame_names[(frame_id, channel)] = name
+
+    def get_frame_name(self, frame_id: int,
+                       channel: int | None = None) -> str:
+        """Get human-readable frame name for this channel (id-only fallback)."""
+        if channel is not None:
+            name = self._frame_names.get((frame_id, channel))
+            if name:
+                return name
+        return self._frame_names.get((frame_id, None), "")
+
+    def prune_frame_data(self) -> None:
+        """Drop payloads no verdict can reference.
+
+        Every protected frame is buffered so a folded RC episode can render
+        its first frame's hex dump when it is flushed later, but repeat frames
+        of a stuck counter never appear in the report. Pruning after the run
+        keeps large traces from retaining one payload per folded frame.
+        """
+        keep = {
+            (getattr(verdict, "channel", 0), verdict.timestamp,
+             verdict.frame_id, getattr(verdict, "frame_index", 0))
+            for verdict in self.verdicts
+        }
+        self._frame_data = {
+            key: data for key, data in self._frame_data.items() if key in keep}
+        self._frame_channels = {
+            key: channel for key, channel in self._frame_channels.items()
+            if key in keep}
 
     @property
     def passed(self) -> list[VerifyVerdict]:
