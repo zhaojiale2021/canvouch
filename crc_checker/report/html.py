@@ -271,13 +271,21 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
     for v in verdicts:
         if v.start_bit is None or not v.length:
             continue
+        failure_field = getattr(v, "failure_field", None)
+        if not v.is_pass and failure_field:
+            # DataID/length error: the CRC itself matched, so highlight the
+            # offending header field instead of painting the CRC bytes red.
+            field_start, field_size = failure_field
+            for byte_idx in range(field_start, field_start + field_size):
+                if 0 <= byte_idx < dlc:
+                    byte_styles.setdefault(byte_idx, {})["crc"] = "fail"
         for bit_i in range(v.length):
             byte_idx, _ = _bit_to_byte_pos(v.start_bit, bit_i, v.byte_order)
             if 0 <= byte_idx < dlc:
                 if byte_idx not in byte_styles:
                     byte_styles[byte_idx] = {}
                 key = "crc" if v.algorithm == "crc" else "rc"
-                status = "pass" if v.is_pass else "fail"
+                status = ("pass" if v.is_pass or failure_field else "fail")
                 existing = byte_styles[byte_idx].get(key)
                 if existing is None or (existing == "pass" and status == "fail"):
                     byte_styles[byte_idx][key] = status

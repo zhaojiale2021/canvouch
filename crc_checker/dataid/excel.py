@@ -201,9 +201,12 @@ def _parse_description_regex(ws, mapping, dataid_map, sheet_name, wb) -> DataIDM
             if parsed_id is not None:
                 current_msg_id = parsed_id
 
-        # Column D (index 3) typically contains the message name in this layout
-        if len(row) > 3 and row[3] is not None:
-            msg_name = str(row[3]).strip()
+        # Message-name column (default D/index 3); configurable per mapping.
+        name_col = mapping.col_message_name
+        if isinstance(name_col, str):
+            name_col = 3
+        if 0 <= name_col < len(row) and row[name_col] is not None:
+            msg_name = str(row[name_col]).strip()
             if msg_name:
                 current_msg_name = msg_name
 

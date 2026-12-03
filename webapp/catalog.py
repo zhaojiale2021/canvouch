@@ -15,6 +15,7 @@ used.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from dataclasses import dataclass, field
@@ -218,8 +219,16 @@ def _dir_signature(base: Path) -> tuple:
                 try:
                     stat = child.stat()
                     # Size alongside mtime: on Windows two writes within one
-                    # timer tick (~15ms) can carry the same mtime.
+                    # timer tick (~15ms) can carry the same mtime. config.json
+                    # adds a content hash — Windows st_ctime is creation time,
+                    # so mtime+size alone can still miss a same-size edit.
                     item = (child.name, stat.st_size, stat.st_mtime_ns)
+                    if child.is_file() and child.name == "config.json":
+                        try:
+                            item = (*item, hashlib.sha1(
+                                child.read_bytes()).hexdigest())
+                        except OSError:
+                            item = (*item, "")
                 except OSError:
                     continue
                 if depth > 1 and child.is_dir():

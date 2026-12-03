@@ -37,6 +37,7 @@ class ColumnMapping:  # pylint: disable=too-many-instance-attributes
     col_dataid_hi: int | str = 12    # Column index or header name for DataID high byte
     col_dataid_lo: int | str = 13    # Column index or header name for DataID low byte
     col_remark: int | str = -1       # Optional: column for remark/profile info
+    col_message_name: int | str = 3  # description_regex layout: message name
     dataid_format: str = "hi_lo_two_cols"
     data_row_start: int = 3          # 1-based row where data begins
     message_id_base: int = 16        # Radix for message ID parsing (16 = hex, 10 = decimal)
@@ -71,6 +72,7 @@ class ColumnMapping:  # pylint: disable=too-many-instance-attributes
             col_dataid_hi=_find(self.col_dataid_hi),
             col_dataid_lo=_find(self.col_dataid_lo),
             col_remark=_find(self.col_remark),
+            col_message_name=_find(self.col_message_name),
             dataid_format=self.dataid_format,
             data_row_start=self.data_row_start,
             message_id_base=self.message_id_base,

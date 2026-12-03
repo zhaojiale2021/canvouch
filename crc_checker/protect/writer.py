@@ -11,7 +11,7 @@ import can
 from can.util import channel2int
 
 from crc_checker.bit_utils import set_signal_bits
-from crc_checker.core.models import CanFrame
+from crc_checker.core.models import CRCParams, CanFrame
 from crc_checker.crc.engine import CRCEngine
 from crc_checker.protect.base import filter_by_dlc, filter_by_mux
 from crc_checker.protect.checksum import resolve_crc_range
@@ -30,15 +30,17 @@ class RewriteStats:
     unconverged_frames: int = 0
 
 
-def expected_checksum(frame: CanFrame, protection) -> tuple[int, int, int] | None:
+def expected_checksum(frame: CanFrame, protection,
+                      default_params: CRCParams | None = None,
+                      ) -> tuple[int, int, int] | None:
     """Return ``(value_to_write, bit_length, start_bit)`` for one group.
 
-    The value is already in the verifier's comparison space (Profile 5 byte
-    swap applied), so writing it with :func:`set_signal_bits` makes the frame
-    pass verification.
+    ``default_params`` mirrors ``CRCVerifier``: a protection without its own
+    params falls back to the run-wide algorithm. The CLI/web always populate
+    per-group params, so this only matters to direct API callers.
     """
     cs_signal = protection.checksum_signal
-    params = protection.crc_params
+    params = protection.crc_params or default_params
     if cs_signal is None or params is None:
         return None
     crc_range, _dataid = resolve_crc_range(frame, protection, cs_signal)
@@ -68,7 +70,9 @@ def expected_checksum(frame: CanFrame, protection) -> tuple[int, int, int] | Non
     return value, length, start_bit
 
 
-def protect_payload(frame: CanFrame, protections) -> tuple[bytes, int, bool]:  # pylint: disable=too-many-locals
+def protect_payload(frame: CanFrame, protections,  # pylint: disable=too-many-locals
+                    default_params: CRCParams | None = None,
+                    ) -> tuple[bytes, int, bool]:
     """Compute and write every checksum into a copy of the frame payload.
 
     Groups whose ranges overlap are recomputed until the payload stops
@@ -93,7 +97,7 @@ def protect_payload(frame: CanFrame, protections) -> tuple[bytes, int, bool]:  #
             is_extended=frame.is_extended, channel=frame.channel)
         for protection in groups:
             cs_signal = protection.checksum_signal
-            result = expected_checksum(current, protection)
+            result = expected_checksum(current, protection, default_params)
             if cs_signal is None or result is None:
                 continue
             value, length, start_bit = result
@@ -116,7 +120,8 @@ def _writer_for(path: Path):
 
 
 def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
-                  ids: set[int] | None = None) -> RewriteStats:
+                  ids: set[int] | None = None,
+                  default_params: CRCParams | None = None) -> RewriteStats:
     """Rewrite every protected frame in a trace with recalculated checksums.
 
     Only ASC and BLF are supported. The output is a rebuilt trace: timestamps,
@@ -183,7 +188,8 @@ def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: 
                 is_extended=message.is_extended_id,
                 channel=channel,
             )
-            data, written, converged = protect_payload(frame, protections)
+            data, written, converged = protect_payload(
+                frame, protections, default_params)
             if not converged:
                 # Overlapping ranges without a fixed point: keep the original
                 # frame rather than writing a value that still fails.

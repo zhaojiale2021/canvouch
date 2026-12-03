@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import os
 from pathlib import Path
 
 import can
@@ -45,7 +46,7 @@ from crc_checker.dbc.resolver import SignalResolver
 from crc_checker.protect.base import filter_by_mux
 from crc_checker.protect.checksum import CRCVerifier
 from crc_checker.protect.rolling_counter import RollingCounterVerifier
-from crc_checker.protect.writer import protect_payload
+from crc_checker.protect.writer import expected_checksum, protect_payload
 from crc_checker.report.html import write_html
 from crc_checker.trace.reader import TraceReader
 from crc_checker.verify.models import VerifyReport, VerifyVerdict
@@ -387,6 +388,23 @@ def test_duplicate_timestamps_produce_separate_sections(tmp_path):
     assert text.count('class="frame-section') == 2
 
 
+def test_header_field_error_highlights_the_header_byte(tmp_path):
+    """DataIdError must mark the header byte, not the matching CRC byte."""
+    report = VerifyReport(trace_path="t.blf", total_frames=1)
+    verdict = VerifyVerdict(
+        frame_id=0x100, timestamp=0.0, algorithm="crc", signal_name="CRC",
+        expected_value=0, actual_value=0, is_pass=False, start_bit=0,
+        length=8, e2e_status="DataIdError", failure_field=(2, 1))
+    report.verdicts.append(verdict)
+    report.add_frame_data(0.0, 0x100, bytes(8))
+    path = tmp_path / "report.html"
+    write_html(report, str(path))
+    text = path.read_text(encoding="utf-8")
+    # The legend uses the same classes, so match the actual data-byte markup.
+    assert text.count('class="hex-byte crc-fail">00') == 1
+    assert 'class="hex-byte crc-pass">00' in text
+
+
 def test_frame_names_are_channel_aware():
     """The same frame id can carry different names on different buses."""
     report = VerifyReport()
@@ -444,6 +462,18 @@ def test_payload_writer_does_not_count_unwritable_checksums():
     _data, written, converged = protect_payload(frame, [protection])
     assert written == 0
     assert converged is True
+
+
+def test_writer_accepts_a_run_wide_default_crc_params():
+    """Direct API callers without per-group params still get a written CRC."""
+    params = get_preset("CRC8/SAE-J1850")
+    protection = MessageProtection(
+        frame_id=0x100, frame_name="M", dlc=8,
+        checksum_signal=SignalInfo("Checksum", 0, 8),
+        crc_range=CRCRange(mode="exclude_crc"))
+    frame = CanFrame(timestamp=0.0, arbitration_id=0x100, dlc=8,
+                     data=bytes(8), is_fd=False, is_extended=False, channel=0)
+    assert expected_checksum(frame, protection, params) is not None
 
 
 def test_rc_wrap_after_one_lost_frame_is_skip_not_reset():
@@ -554,6 +584,27 @@ def test_catalog_disambiguates_flat_and_grouped_project_ids(tmp_path):
     projects = scan_projects(root)
     assert len(projects) == 2
     assert len({project.id for project in projects}) == 2
+
+
+def test_catalog_cache_sees_a_same_size_same_mtime_config_edit(tmp_path):
+    """Content hash catches edits that mtime+size cannot distinguish."""
+    root = tmp_path / "projects"
+    project = root / "proj"
+    project.mkdir(parents=True)
+    config = project / "config.json"
+    first = ('{"dbc": "x.dbc", "traces": ["t.blf"], '
+             '"crc": {"preset": "CRC8/SAE-J1850"}}')
+    second = first.replace("J1850", "J1851")
+    assert len(first) == len(second)
+    fixed = 1_700_000_000_000_000_000
+    config.write_text(first, encoding="utf-8")
+    os.utime(config, ns=(fixed, fixed))
+    preset_one = scan_projects(root)[0].summary["crc_preset"]
+    config.write_text(second, encoding="utf-8")
+    os.utime(config, ns=(fixed, fixed))
+    preset_two = scan_projects(root)[0].summary["crc_preset"]
+    assert preset_one == "CRC8/SAE-J1850"
+    assert preset_two == "CRC8/SAE-J1851"
 
 
 def test_cancelled_after_render_job_gets_a_finished_at(tmp_path):  # pylint: disable=unused-argument

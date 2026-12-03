@@ -114,6 +114,7 @@ def _auto_detect_columns(mapping: ColumnMapping, header_row: list) -> ColumnMapp
         col_dataid_hi=hi_col,
         col_dataid_lo=lo_col,
         col_remark=remark_col,
+        col_message_name=mapping.col_message_name,
         dataid_format=mapping.dataid_format,
         data_row_start=mapping.data_row_start,
         message_id_base=mapping.message_id_base,

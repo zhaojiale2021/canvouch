@@ -31,6 +31,10 @@ class VerifyVerdict:  # pylint: disable=too-many-instance-attributes
     repeat_count: int = 1           # Consecutive failing frames folded into this verdict
     channel: int = 0                # Trace channel the frame came from
     frame_index: int = 0            # 1-based trace position (disambiguates duplicate timestamps)
+    # For DataIdError/DataLengthError: (byte offset, byte size) of the
+    # offending header field, so the report highlights the header byte rather
+    # than painting the (correct) CRC bytes red.
+    failure_field: tuple[int, int] | None = None
 
     def __str__(self) -> str:
         status = "PASS" if self.is_pass else "FAIL"
