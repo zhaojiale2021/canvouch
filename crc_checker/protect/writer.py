@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import can
@@ -113,9 +114,42 @@ def protect_payload(frame: CanFrame, protections,  # pylint: disable=too-many-lo
     return bytes(target), len(written_groups), converged
 
 
+class _TimestampASCWriter(can.ASCWriter):  # pylint: disable=too-many-ancestors
+    """ASCWriter whose ``date`` header is the first frame's timestamp.
+
+    python-can writes ``date <now>`` when the writer is constructed and puts
+    the real start only in ``Begin Triggerblock``. Tools that derive absolute
+    timestamps from the ``date`` line therefore shift a rewritten BLF's epoch
+    timestamps to the rewrite time. Rewriting the header once the first
+    message arrives keeps the absolute start (millisecond header precision);
+    the message timestamps themselves stay relative, as ASC requires.
+    """
+
+    def log_event(self, message, timestamp=None):
+        if not self.header_written:
+            start = timestamp if timestamp is not None else 0.0
+            self.file.seek(0)
+            self.file.truncate()
+            fixed = datetime.fromtimestamp(start)
+            self.file.write(f"date {self._format_header_datetime(fixed)}\n")
+            self.file.write("base hex  timestamps absolute\n")
+            self.file.write("internal events logged\n")
+        elif (timestamp is not None and timestamp < getattr(self, "started", 0.0)):
+            # A frame before the first message has no representable negative
+            # ASC time; clamp it to the start instead of writing an absolute
+            # epoch value into the relative column (which readers add to the
+            # start again).
+            timestamp = self.started
+        super().log_event(message, timestamp)
+
+    def on_error(self, exc):
+        """Surface reader errors instead of silently swallowing them."""
+        raise exc
+
+
 def _writer_for(path: Path):
     if path.suffix.lower() == ".asc":
-        return can.ASCWriter(str(path))
+        return _TimestampASCWriter(str(path))
     return can.BLFWriter(str(path))
 
 
@@ -124,9 +158,12 @@ def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: 
                   default_params: CRCParams | None = None) -> RewriteStats:
     """Rewrite every protected frame in a trace with recalculated checksums.
 
-    Only ASC and BLF are supported. The output is a rebuilt trace: timestamps,
-    channels, FD flags and payloads are preserved, but ASC comments/non-frame
-    text lines are not (python-can writers emit a fresh header).
+    Only ASC and BLF are supported. The output is a rebuilt trace: channels,
+    FD flags, payloads and frame order are preserved. BLF keeps absolute
+    timestamps exactly. ASC stores timestamps relative to the first frame (the
+    format's contract); the absolute start is written into the ``date`` and
+    ``Begin Triggerblock`` headers, and a frame earlier than the first one is
+    clamped to the start (ASC has no negative time).
     """
     source = Path(input_path)
     target = Path(output_path)

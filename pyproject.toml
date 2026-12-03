@@ -28,6 +28,7 @@ dependencies = [
     "click>=8.1",
     "openpyxl>=3.0",
     "xlrd>=2.0",
+    "regex>=2024.5",
     "PyYAML>=6.0",
 ]
 

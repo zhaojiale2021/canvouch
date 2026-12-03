@@ -21,6 +21,8 @@ from typing import Any
 
 import yaml
 
+from crc_checker.regex_safety import SafePattern, compile_pattern
+
 DEFAULT_PATTERNS_FILE = Path(__file__).resolve().parent / "data" / "patterns.yaml"
 
 # Used only when the packaged YAML file is unavailable (e.g. a stripped build).
@@ -103,26 +105,26 @@ class NamingPatterns:  # pylint: disable=too-many-instance-attributes
     bus_suffix: str = _NEVER_MATCH
     min_suffix_matches: int = 3
 
-    checksum_re: re.Pattern = field(init=False, repr=False, compare=False)
-    checksum_suffix_re: re.Pattern = field(init=False, repr=False, compare=False)
-    rolling_counter_re: re.Pattern = field(init=False, repr=False, compare=False)
-    rolling_counter_suffix_re: re.Pattern = field(
+    checksum_re: SafePattern = field(init=False, repr=False, compare=False)
+    checksum_suffix_re: SafePattern = field(init=False, repr=False, compare=False)
+    rolling_counter_re: SafePattern = field(init=False, repr=False, compare=False)
+    rolling_counter_suffix_re: SafePattern = field(
         init=False, repr=False, compare=False)
-    exclude_re: re.Pattern = field(init=False, repr=False, compare=False)
-    bus_suffix_re: re.Pattern = field(init=False, repr=False, compare=False)
+    exclude_re: SafePattern = field(init=False, repr=False, compare=False)
+    bus_suffix_re: SafePattern = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "checksum_re",
-                           re.compile(join_patterns(self.checksum_prefix)))
+                           compile_pattern(join_patterns(self.checksum_prefix)))
         object.__setattr__(self, "checksum_suffix_re",
-                           re.compile(join_patterns(self.checksum_suffix)))
+                           compile_pattern(join_patterns(self.checksum_suffix)))
         object.__setattr__(self, "rolling_counter_re",
-                           re.compile(join_patterns(self.rolling_counter_prefix)))
+                           compile_pattern(join_patterns(self.rolling_counter_prefix)))
         object.__setattr__(self, "rolling_counter_suffix_re",
-                           re.compile(join_patterns(self.rolling_counter_suffix)))
+                           compile_pattern(join_patterns(self.rolling_counter_suffix)))
         object.__setattr__(self, "exclude_re",
-                           re.compile(join_patterns(self.rolling_counter_exclude)))
-        object.__setattr__(self, "bus_suffix_re", re.compile(self.bus_suffix))
+                           compile_pattern(join_patterns(self.rolling_counter_exclude)))
+        object.__setattr__(self, "bus_suffix_re", compile_pattern(self.bus_suffix))
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "NamingPatterns":

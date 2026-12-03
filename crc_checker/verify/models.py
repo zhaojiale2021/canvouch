@@ -124,6 +124,25 @@ class VerifyReport:  # pylint: disable=too-many-instance-attributes
                 return name
         return self._frame_names.get((frame_id, None), "")
 
+    def prune_frame_data(self) -> None:
+        """Drop payloads no verdict can reference.
+
+        Every protected frame is buffered so a folded RC episode can render
+        its first frame's hex dump when it is flushed later, but repeat frames
+        of a stuck counter never appear in the report. Pruning after the run
+        keeps large traces from retaining one payload per folded frame.
+        """
+        keep = {
+            (getattr(verdict, "channel", 0), verdict.timestamp,
+             verdict.frame_id, getattr(verdict, "frame_index", 0))
+            for verdict in self.verdicts
+        }
+        self._frame_data = {
+            key: data for key, data in self._frame_data.items() if key in keep}
+        self._frame_channels = {
+            key: channel for key, channel in self._frame_channels.items()
+            if key in keep}
+
     @property
     def passed(self) -> list[VerifyVerdict]:
         """Verdicts that passed verification."""

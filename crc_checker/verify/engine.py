@@ -171,6 +171,10 @@ class VerifyEngine:
                 report.verdicts.extend(pending)
                 report.total_verdicts += len(pending)
 
+        # Folded RC repeats produce no verdict, so their payloads are never
+        # rendered; keeping them would retain one frame copy per stuck counter.
+        report.prune_frame_data()
+
         # Collect the RC value series (every frame) for the HTML trend charts
         self._collect_rc_series(report)
 

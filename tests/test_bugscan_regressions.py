@@ -46,9 +46,13 @@ from crc_checker.dbc.resolver import SignalResolver
 from crc_checker.protect.base import filter_by_mux
 from crc_checker.protect.checksum import CRCVerifier
 from crc_checker.protect.rolling_counter import RollingCounterVerifier
-from crc_checker.protect.writer import expected_checksum, protect_payload
+from crc_checker.protect.writer import (
+    expected_checksum, protect_payload, rewrite_trace,
+)
+from crc_checker.regex_safety import RegexTimeout, compile_pattern
 from crc_checker.report.html import write_html
 from crc_checker.trace.reader import TraceReader
+from crc_checker.verify.engine import VerifyEngine
 from crc_checker.verify.models import VerifyReport, VerifyVerdict
 from tests.config_helpers import EXAMPLE, run_cli
 from webapp.catalog import scan_projects
@@ -320,6 +324,13 @@ def test_bus_marker_is_case_insensitive():
     assert resolver.is_rolling_counter_signal("SGU1_Msg_AliveCounter_CAN03")
 
 
+def test_user_regex_has_an_execution_timeout():
+    """A catastrophic user pattern aborts instead of stalling verification."""
+    pattern = compile_pattern(r"^(a|aa)+$")
+    with pytest.raises(RegexTimeout):
+        pattern.match("a" * 40 + "b")
+
+
 # ---------------------------------------------------------------------------
 # Trace reader / report
 # ---------------------------------------------------------------------------
@@ -495,6 +506,61 @@ def test_rc_wrap_after_one_lost_frame_is_skip_not_reset():
     assert len(pending) == 1
     assert not pending[0].is_pass
     assert pending[0].detail.startswith("SKIP")
+
+
+# ---------------------------------------------------------------------------
+# Rewrite / memory
+# ---------------------------------------------------------------------------
+
+class _FrameReader:  # pylint: disable=too-few-public-methods
+    """Minimal TraceReader stand-in for engine tests."""
+
+    def __init__(self, frames):
+        self._frames = frames
+        self.file_path = "memory"
+
+    def frames(self):
+        """Iterate the pre-built frames."""
+        return iter(self._frames)
+
+
+def test_folded_rc_payloads_are_pruned():
+    """Repeat frames of a stuck counter must not keep their payloads."""
+    protection_map = DBCProtectionMap()
+    protection_map.messages[0x123] = [MessageProtection(
+        frame_id=0x123, frame_name="M", dlc=8,
+        rolling_counter_signal=SignalInfo("AliveCounter", 0, 4))]
+    engine = VerifyEngine(protection_map, algorithms=[RollingCounterVerifier()])
+    frames = [
+        CanFrame(timestamp=float(i), arbitration_id=0x123, dlc=8,
+                 data=bytes([value]), is_fd=False, is_extended=False,
+                 channel=0)
+        for i, value in enumerate([0, 1, 2, 2, 2, 2])
+    ]
+    report = engine.run(_FrameReader(frames))
+    # Three passing frames + the first failing frame; the three folded
+    # repeats are dropped.
+    assert len(report._frame_data) == 4
+
+
+def test_asc_rewrite_keeps_the_absolute_start_date(tmp_path):
+    """The ASC date header must come from the trace, not the rewrite time."""
+    source = tmp_path / "in.blf"
+    first_ts = 1_700_000_000.1
+    with can.BLFWriter(str(source)) as writer:
+        for offset in (0.0, 0.1):
+            writer.on_message_received(can.Message(
+                timestamp=first_ts + offset, arbitration_id=0x100,
+                is_extended_id=False, channel=0, dlc=8, data=bytes(8)))
+    target = tmp_path / "out.asc"
+    stats = rewrite_trace(str(source), str(target), DBCProtectionMap())
+    assert stats.frames == 2
+    date_line = target.read_text(encoding="utf-8").splitlines()[0]
+    assert date_line.startswith("date ") and "2023" in date_line
+    absolute = [msg.timestamp for msg in can.ASCReader(
+        str(target), relative_timestamp=False)]
+    assert abs(absolute[0] - first_ts) < 0.01
+    assert abs(absolute[1] - (first_ts + 0.1)) < 0.01
 
 
 # ---------------------------------------------------------------------------
