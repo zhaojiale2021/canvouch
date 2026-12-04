@@ -11,7 +11,11 @@ Covers the pieces that let one engine serve a bus mixing two E2E profiles:
 
 import pytest
 
+from crc_checker.config import RunConfig, apply_crc_config
+from crc_checker.core.models import CanFrame
 from crc_checker.crc.classify import build_crc_params_from_comment, classify_crc_algo
+from crc_checker.crc.engine import CRCEngine
+from crc_checker.crc.presets import get_preset
 from crc_checker.crc.profiles import (
     BUILTIN_PROFILES, E2EProfile, load_profiles, profile_key_from_hint,
     profile_key_from_width,
@@ -22,6 +26,8 @@ from crc_checker.dataid.parser import (
     BUILTIN_MAPPINGS, DataIDMap, _add_dataid_row, _entry_names,
     normalize_signal_key,
 )
+from crc_checker.protect.checksum import CRCVerifier
+from crc_checker.protect.rolling_counter import RollingCounterVerifier
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +266,83 @@ class TestApplyProfiles:
         pm.apply_profiles(MIXED_PROFILES, select_by_width=True)
         assert prot.crc_params.name == "CRC16/CCITT (E2E Profile 5/6)"
 
+    def test_p02_range_starts_at_the_crc_byte(self):
+        """Profile 2 tolerates a leading byte: the range starts at the CRC field.
+
+        CanTSyn ``CCU_TimeSync`` puts a type byte (0x20/0x28) before the E2E
+        header, so a fixed 0..end range would feed that unprotected byte into
+        the CRC.
+        """
+        pm = DBCProtectionMap()
+        prot = _prot(0x400, "CCU_TimeSync", "SYNC_FC_CRC", length=8,
+                     start_bit=15, profile="Profile 2")
+        pm.messages = {0x400: [prot]}
+        assert pm.apply_profiles(load_profiles({})) == 1
+        assert prot.e2e_profile == "Profile 2"
+        assert prot.crc_range.start_byte == 1
+        # The DataIDList index stays relative to the CRC field (byte 2).
+        assert prot.crc_range.dataid_list_index_byte == 1
+
+    def test_p02_range_at_byte_zero_is_unchanged(self):
+        """A standard P02 header at byte 0 still starts the range at 0."""
+        pm = DBCProtectionMap()
+        prot = _prot(0x700, "P02", "P02_CRC", length=8, start_bit=0,
+                     profile="Profile 2")
+        pm.messages = {0x700: [prot]}
+        pm.apply_profiles(load_profiles({}))
+        assert prot.crc_range.start_byte == 0
+
+    def test_p22_range_starts_at_the_crc_byte(self):
+        """Profile 22 is the offset-aware variant and anchors the same way."""
+        pm = DBCProtectionMap()
+        prot = _prot(0x710, "P22", "P22_CRC", length=8, start_bit=64,
+                     profile="Profile 22")
+        pm.messages = {0x710: [prot]}
+        pm.apply_profiles(load_profiles({}))
+        assert prot.e2e_profile == "Profile 22"
+        assert prot.crc_range.start_byte == 8
+
+    def test_range_from_crc_can_be_disabled(self):
+        """An explicit config may keep a hand-written range start."""
+        pm = DBCProtectionMap()
+        prot = _prot(0x400, "CCU_TimeSync", "SYNC_FC_CRC", length=8,
+                     start_bit=15, profile="Profile 2")
+        pm.messages = {0x400: [prot]}
+        pm.apply_profiles(load_profiles({"p02": {"range_from_crc": False}}))
+        assert prot.crc_range.start_byte == 0
+
+    def test_comment_reclassification_anchors_p02_range(self):
+        """Auto-classification by DBC comment also anchors the P02 range."""
+        prot = _prot(0x400, "CCU_TimeSync", "SYNC_FC_CRC", length=8,
+                     start_bit=15)
+        prot.checksum_comment = "CRC Profile 2"
+        pm = DBCProtectionMap()
+        pm.messages = {0x400: [prot]}
+        pm.apply_comment_classification(None)
+        assert prot.e2e_profile == "Profile 2"
+        assert prot.crc_range.start_byte == 1
+
+    def test_message_profile_overrides_a_generic_comment(self):
+        """crc.message_profiles picks Profile 2 when the comment is just "CRC"."""
+        prot = _prot(0x400, "CCU_TimeSync", "SYNC_FC_CRC", length=8,
+                     start_bit=15)
+        prot.checksum_comment = "CRC"
+        pm = DBCProtectionMap()
+        pm.messages = {0x400: [prot]}
+        profiles = load_profiles({})
+        pm.apply_comment_classification(None, profiles=profiles)
+        assert pm.apply_message_profiles({"SYNC_FC_CRC": "p02"}, profiles) == 1
+        assert prot.e2e_profile == "Profile 2"
+        assert prot.crc_range.start_byte == 1
+
+    def test_message_profile_unknown_key_fails_loudly(self):
+        """An unresolved profile key is an error, not a silently ignored hint."""
+        prot = _prot(0x400, "CCU_TimeSync", "SYNC_FC_CRC", length=8)
+        pm = DBCProtectionMap()
+        pm.messages = {0x400: [prot]}
+        with pytest.raises(ValueError, match="unknown profile"):
+            pm.apply_message_profiles({"0x400": "p99"}, load_profiles({}))
+
     def test_groups_without_checksum_are_skipped(self):
         """RC-only groups keep the global settings."""
         pm = DBCProtectionMap()
@@ -268,6 +351,70 @@ class TestApplyProfiles:
         pm.messages = {0x500: [prot]}
         assert pm.apply_profiles(MIXED_PROFILES, select_by_width=True) == 0
         assert prot.crc_params is None
+
+
+class TestP02OffsetHeader:  # pylint: disable=too-few-public-methods
+    """Profile 2 with a leading type byte + DataIDList FF + FUP RC skip."""
+
+    @staticmethod
+    def _protection():
+        prot = MessageProtection(frame_id=0x400, frame_name="CCU_TimeSync", dlc=16)
+        prot.pair_suffix = "SYNC_FC"
+        prot.checksum_signal = SignalInfo(
+            name="SYNC_FC_CRC", start_bit=8, length=8, byte_order="big_endian")
+        prot.rolling_counter_signal = SignalInfo(
+            name="SYNC_FC_Sequencecnt", start_bit=16, length=4,
+            byte_order="little_endian")
+        prot.checksum_comment = "CRC"
+        return prot
+
+    @staticmethod
+    def _frame(byte0, counter, stamp):
+        """One CanTSyn-style frame: type | CRC | counter | payload."""
+        data = bytearray(16)
+        data[0] = byte0
+        data[2] = counter & 0x0F
+        data[3] = 0x01
+        data[4:8] = stamp.to_bytes(4, "big")
+        data[9] = 0xAA
+        # P02 input: counter byte onwards, plus DataIDList[counter] = 0xFF.
+        data[1] = CRCEngine(get_preset("CRC8/H2F")).compute(
+            bytes(data[2:]) + b"\xff")
+        return CanFrame(timestamp=0.0, arbitration_id=0x400, dlc=16,
+                        data=bytes(data))
+
+    def test_crc_and_rc_skip_end_to_end(self):
+        """CRC passes for SYNC and FUP; only SYNC frames feed the RC check."""
+        prot = self._protection()
+        pm = DBCProtectionMap()
+        pm.messages = {0x400: [prot]}
+        cfg = RunConfig(
+            crc_auto_classify=True,
+            crc_message_profiles={"0x400": "Profile 2"},
+            crc_dataid_lists={"0x400": "FF" * 16},
+            rc_skip_when={"0x400": (0, 0x08, 0x08)},
+        )
+        counts = apply_crc_config(cfg, pm)
+
+        assert prot.e2e_profile == "Profile 2"
+        assert prot.crc_range.start_byte == 1
+        assert prot.dataid_list == b"\xff" * 16
+        assert prot.rc_skip_when == (0, 0x08, 0x08)
+        assert counts["message_profiles"] == 1
+        assert counts["dataid_lists"] == 1
+        assert counts["rc_skip"] == 1
+
+        crc = CRCVerifier()
+        rc = RollingCounterVerifier()
+        for index in range(3):
+            for byte0 in (0x20, 0x28):       # SYNC then FUP, same counter
+                frame = self._frame(byte0, index, 0x12345678 + index)
+                verdict = crc.verify(frame, prot)
+                assert verdict is not None and verdict.is_pass, verdict.detail
+                rc.verify(frame, prot)
+        assert rc.flush() == []
+        series = rc.get_series()[(0x400, 0, "SYNC_FC_Sequencecnt")]
+        assert [point[1] for point in series] == [0, 1, 2]
 
 
 class TestRangeOverrides:
@@ -325,6 +472,45 @@ class TestApplySkip:
         assert pm.apply_skip(["0x400"]) == 1
         assert pm.apply_skip(["ADC_1"]) == 1
         assert not pm.messages
+
+
+class TestApplyRcSkip:
+    """``rc.skip_when`` lands on the matching protection groups."""
+
+    @staticmethod
+    def _pm():
+        by_id = _prot(0x400, "CCU_TimeSync", "SYNC_FC_CRC", length=8)
+        by_id.rolling_counter_signal = SignalInfo(
+            name="SYNC_FC_Sequencecnt", start_bit=16, length=4)
+        by_signal = _prot(0x401, "Other", "OTHER_CRC", length=8)
+        by_signal.rolling_counter_signal = SignalInfo(
+            name="OTHER_Sequencecnt", start_bit=16, length=4)
+        by_name = _prot(0x402, "NamedMsg", "NAMED_CRC", length=8)
+        by_name.rolling_counter_signal = SignalInfo(
+            name="NAMED_Sequencecnt", start_bit=16, length=4)
+        pm = DBCProtectionMap()
+        pm.messages = {0x400: [by_id], 0x401: [by_signal], 0x402: [by_name]}
+        return pm, by_id, by_signal, by_name
+
+    def test_frame_id_signal_name_and_frame_name_keys(self):
+        """The most specific key wins; unmatched groups keep no gate."""
+        pm, by_id, by_signal, by_name = self._pm()
+        assert pm.apply_rc_skip({
+            "0x400": (0, 8, 8),
+            "OTHER_Sequencecnt": (0, 4, 4),
+            "NamedMsg": (2, 1, 0),
+        }) == 3
+        assert by_id.rc_skip_when == (0, 8, 8)
+        assert by_signal.rc_skip_when == (0, 4, 4)
+        assert by_name.rc_skip_when == (2, 1, 0)
+
+    def test_group_without_counter_is_ignored(self):
+        """A checksum-only group cannot carry an RC gate."""
+        pm = DBCProtectionMap()
+        prot = _prot(0x500, "NO_RC", "NO_RC_CRC", length=8)
+        pm.messages = {0x500: [prot]}
+        assert pm.apply_rc_skip({"0x500": (0, 8, 8)}) == 0
+        assert prot.rc_skip_when is None
 
 
 # ---------------------------------------------------------------------------

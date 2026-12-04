@@ -83,6 +83,16 @@ class RollingCounterVerifier(ProtectionAlgorithm):
         if rc_signal is None:
             return None
 
+        # Protocol companion frames that repeat the previous counter (CanTSyn
+        # FUP repeats the SYNC sequence counter) must not feed the continuity
+        # check — they are not an increment. Skip before touching state or the
+        # trend series so the preceding SYNC frame remains the baseline.
+        gate = protection.rc_skip_when
+        if gate is not None:
+            offset, mask, value = gate
+            if offset >= len(frame.data) or (frame.data[offset] & mask) == value:
+                return None
+
         actual_value = extract_signal_bits(
             frame.data, rc_signal.start_bit, rc_signal.length, rc_signal.byte_order
         )

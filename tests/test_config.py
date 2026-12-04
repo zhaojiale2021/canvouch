@@ -179,3 +179,84 @@ class TestConfigValidation:
         })
         with pytest.raises(ValueError, match="poly"):
             load_config(path)
+
+
+class TestMessageProfiles:
+    """crc.message_profiles: explicit per-message E2E profile."""
+
+    def test_hint_and_profile_key_are_resolved(self, tmp_path):
+        """A profile hint ("Profile 2") and a key ("p22") both normalize."""
+        path = _write_config(tmp_path, {
+            "dbc": "dbc", "traces": ["t.blf"],
+            "crc": {"message_profiles": {
+                "0x400": "Profile 2",
+                "SYNC_FC_CRC": "p22",
+            }},
+        })
+        assert load_config(path).crc_message_profiles == {
+            "0x400": "p02",
+            "SYNC_FC_CRC": "p22",
+        }
+
+    def test_custom_profile_key_is_accepted(self, tmp_path):
+        """A profile defined under crc.profiles can be assigned per message."""
+        path = _write_config(tmp_path, {
+            "dbc": "dbc", "traces": ["t.blf"],
+            "crc": {
+                "profiles": {"mysync": {"preset": "CRC8/H2F", "crc_width": 8}},
+                "message_profiles": {"0x400": "mysync"},
+            },
+        })
+        assert load_config(path).crc_message_profiles == {"0x400": "mysync"}
+
+    def test_unknown_profile_is_rejected(self, tmp_path):
+        """A typo must fail at load time, before any trace is parsed."""
+        path = _write_config(tmp_path, {
+            "dbc": "dbc", "traces": ["t.blf"],
+            "crc": {"message_profiles": {"0x400": "Profile 99"}},
+        })
+        with pytest.raises(ValueError, match="unknown profile"):
+            load_config(path)
+
+
+class TestRcSkipWhen:
+    """rc.skip_when: per-message gates for companion frames (CanTSyn FUP)."""
+
+    def test_gates_are_parsed_as_tuples(self, tmp_path):
+        """Both list and object forms become (byte, mask, value) tuples."""
+        path = _write_config(tmp_path, {
+            "dbc": "dbc", "traces": ["t.blf"],
+            "rc": {"skip_when": {
+                "0x400": [0, 8, 8],
+                "CCU_TimeSync": {"byte": 0, "mask": 8, "value": 8},
+            }},
+        })
+        cfg = load_config(path)
+        assert cfg.rc_skip_when == {
+            "0x400": (0, 8, 8),
+            "CCU_TimeSync": (0, 8, 8),
+        }
+
+    def test_default_is_empty(self, tmp_path):
+        """No gates configured means no filtering."""
+        path = _write_config(tmp_path, {
+            "dbc": "dbc", "traces": ["t.blf"],
+            "rc": {"max_valid": 15},
+        })
+        assert not load_config(path).rc_skip_when
+
+    @pytest.mark.parametrize("gate, needle", [
+        ([0, 8], "must be \\[byte, mask, value\\]"),
+        ([0, 0, 0], "mask must be 1..255"),
+        ([0, 8, 1], "bits outside the mask"),
+        ({"byte": 0, "mask": 8}, "missing field"),
+        ({"byte": 0, "mask": 8, "value": 8, "extra": 1}, "unknown field"),
+    ])
+    def test_invalid_gate_is_rejected(self, tmp_path, gate, needle):
+        """A malformed gate fails at load time, not on the first frame."""
+        path = _write_config(tmp_path, {
+            "dbc": "dbc", "traces": ["t.blf"],
+            "rc": {"skip_when": {"0x400": gate}},
+        })
+        with pytest.raises(ValueError, match=needle):
+            load_config(path)

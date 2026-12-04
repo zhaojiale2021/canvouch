@@ -245,12 +245,14 @@ main sections:
 | | `auto_classify` | Pick the algorithm per message from DBC comments |
 | | `profile_by_width` | 2-byte CRC → Profile 5, 1-byte → Profile 1 |
 | | `profiles` | Per-profile overrides (algorithm, DataID layout/mode, range, counter max) |
+| | `message_profiles` | Explicit per-message profile when the DBC comment does not name one (frame id/name/signal → `p02` / `Profile 2`) |
 | | `dataid_lists` | Profile 2/22: per-message 16-byte DataIDList (array or hex string) |
 | | `range_overrides` / `skip` | Per-message range / unverified signals |
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
 | | `start_byte` / `end_byte` | Range for `custom_range` (`-1` = end of payload) |
 | `rc` | `max_valid` | Max valid counter value before wrap (null = auto) |
 | | `max_delta` | Max accepted counter jump; `1` = strict, `>1` reports small gaps as `OkSomeLost` |
+| | `skip_when` | Per-message RC skip gate `[byte, mask, value]` for companion frames that repeat the counter (e.g. CanTSyn FUP) |
 | `dataid` | `json` / `xlsx` | Preprocessed JSON (fast) or Excel workbook |
 | | `mapping` / `mapping_file` | DataID column layout |
 | | `position` / `byte_order` / `default` | `prepend`/`append`, `lo_hi`/`hi_lo`, fallback DataID |

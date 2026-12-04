@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from crc_checker.core.models import CRCParams, CRCRange, VALID_RANGE_MODES
+from crc_checker.dbc.profile_support import (
+    apply_profile_layout as _apply_profile_layout,
+    assign_profile as _assign_profile,
+)
 
 
 @dataclass
@@ -45,6 +49,11 @@ class MessageProtection:  # pylint: disable=too-many-instance-attributes
     frame_protection_count: int = 1                            # How many protection groups
     rc_max_valid: int | None = None                            # Max RC before wrap
     rc_max_delta: int | None = None                            # Max accepted counter jump
+    # (byte offset, mask, value): skip counter verification when
+    # ``(data[offset] & mask) == value``. Protocol companion frames repeat the
+    # previous counter (e.g. CanTSyn FUP repeats the SYNC sequence counter),
+    # so checking them as an increment produces false STALE verdicts.
+    rc_skip_when: tuple[int, int, int] | None = None
     dbc_source: str = ""                                       # Source DBC file name
 
 
@@ -119,6 +128,11 @@ class ProtectionMapOps:  # pylint: disable=protected-access
         return sum(pm._apply_profiles(profiles, select_by_width, default_key)
                    for pm in self._maps())
 
+    def apply_message_profiles(self, overrides: dict, profiles: dict) -> int:
+        """Apply explicitly configured E2E profiles per message."""
+        return sum(pm._apply_message_profiles(overrides, profiles)
+                   for pm in self._maps())
+
     def apply_range_overrides(self, overrides: dict) -> int:
         """Apply per-message/signal CRC range overrides."""
         return sum(pm._apply_range_overrides(overrides) for pm in self._maps())
@@ -132,49 +146,9 @@ class ProtectionMapOps:  # pylint: disable=protected-access
         for pm in self._maps():
             pm._apply_rc_config(max_valid, max_delta)
 
-
-def _profile_counter_limit(profile, prot: MessageProtection):
-    """Profile RC limit, ignoring the 0..14 P01 cap on a wider counter.
-
-    Profile 1 is selected from the *CRC* width, so an 8-bit CRC next to an
-    8-bit counter would otherwise cap that counter at 14 and report every
-    real value above it as INVALID. The 4-bit 0..14 convention only applies
-    when the counter itself is 4 bits.
-    """
-    limit = profile.counter_max_valid
-    if limit is None:
-        return None
-    rc_signal = prot.rolling_counter_signal
-    if (not getattr(profile, "_counter_max_explicit", False)
-            and rc_signal is not None and rc_signal.length > 4):
-        return None
-    return limit
-
-
-def _apply_profile_layout(prot: MessageProtection, profile, fallback_range):
-    """Apply a profile's range/DataID layout, preserving an assigned DataID value.
-
-    Used when a DBC comment names a profile but the profile table did not run
-    for the group (``auto_classify`` without ``crc.profiles`` /
-    ``profile_by_width``), or when the width guess was wrong and the comment
-    reclassifies it.
-    """
-    base = prot.crc_range or fallback_range or CRCRange()
-    profile_range = profile.to_range()
-    if profile_range is not None:
-        if base.dataid is not None:
-            # The DataID *value* comes from the workbook/config; only the
-            # layout belongs to the profile.
-            profile_range = replace(profile_range, dataid=base.dataid)
-        prot.crc_range = profile_range
-    else:
-        prot.crc_range = profile.layout_range(base)
-    # The profile owns the counter semantics: a limit inferred from a
-    # width-guessed profile must not survive a reclassification.
-    prot.rc_max_valid = (
-        _profile_counter_limit(profile, prot)
-        if profile.counter_max_valid is not None else None)
-    prot.rc_max_delta = profile.max_delta_counter
+    def apply_rc_skip(self, overrides: dict) -> int:
+        """Apply per-message rolling-counter skip gates."""
+        return sum(pm._apply_rc_skip(overrides) for pm in self._maps())
 
 
 @dataclass
@@ -597,23 +571,63 @@ class DBCProtectionMap(ProtectionMapOps):
                 profile = profiles.get(key) if key else None
                 if profile is None:
                     continue
-                prot.crc_params = profile.to_params()
-                prot.e2e_profile = profile.name
-                # Profile counter semantics replace any earlier guess.
-                prot.rc_max_valid = (
-                    _profile_counter_limit(profile, prot)
-                    if profile.counter_max_valid is not None else None)
-                prot.rc_max_delta = profile.max_delta_counter
-                profile_range = profile.to_range()
-                if profile_range is not None:
-                    prot.crc_range = profile_range
-                else:
-                    # A profile without an explicit range still owns its DataID
-                    # layout (P01 prepends, P05 appends). Keep the configured
-                    # byte range but apply the profile's layout; otherwise the
-                    # global config wins and P01 DataIDs land on the wrong side.
-                    base = prot.crc_range or CRCRange()
-                    prot.crc_range = profile.layout_range(base)
+                _assign_profile(prot, profile)
+                applied += 1
+        return applied
+
+    def _apply_message_profiles(self, overrides: dict, profiles: dict) -> int:
+        """Assign an explicitly configured E2E profile to matching groups.
+
+        ``crc.message_profiles`` is for messages whose DBC comment does not
+        name the profile (e.g. a bare ``"CRC"`` comment on a CanTSyn message
+        whose layout is Profile 2). Applied after auto-classification so it
+        wins over a generic comment, and before DataIDLists so a P02/P22 group
+        can receive its list.
+
+        Keys may be frame IDs, frame names or checksum signal names (most
+        specific first); values are resolved profile keys.
+
+        Returns:
+            Number of groups that received a profile.
+        """
+        # pylint: disable=import-outside-toplevel
+        from crc_checker.crc.profiles import profile_key_from_hint
+
+        def _resolve(value: str):
+            """Profile by key, case-insensitive key, or hint ("Profile 2")."""
+            return (profiles.get(value) or profiles.get(value.lower())
+                    or profiles.get(profile_key_from_hint(value) or ""))
+
+        by_id: dict[int, str] = {}
+        by_name: dict[str, str] = {}
+        for key, profile_key in (overrides or {}).items():
+            if isinstance(key, int):
+                by_id[key] = profile_key
+                continue
+            key_str = str(key)
+            try:
+                by_id[int(key_str, 0)] = profile_key
+            except ValueError:
+                by_name[key_str] = profile_key
+
+        applied = 0
+        for prot_list in self.messages.values():
+            for prot in prot_list:
+                key = None
+                if prot.checksum_signal:
+                    key = by_name.get(prot.checksum_signal.name)
+                if key is None and prot.frame_name:
+                    key = by_name.get(prot.frame_name)
+                if key is None:
+                    key = by_id.get(prot.frame_id)
+                if key is None:
+                    continue
+                profile = _resolve(key)
+                if profile is None:
+                    raise ValueError(
+                        f"crc.message_profiles: unknown profile '{key}' for "
+                        f"{prot.frame_name or prot.frame_id}")
+                _assign_profile(prot, profile)
                 applied += 1
         return applied
 
@@ -782,6 +796,51 @@ class DBCProtectionMap(ProtectionMapOps):
                     prot.rc_max_valid = max_valid
                 if max_delta is not None and prot.rc_max_delta is None:
                     prot.rc_max_delta = max_delta
+
+    def _apply_rc_skip(self, overrides: dict) -> int:
+        """Assign per-message rolling-counter skip gates.
+
+        Protocol companion frames sometimes repeat the previous counter
+        instead of incrementing (CanTSyn FUP repeats the SYNC sequence
+        counter). A gate skips continuity checking when
+        ``(data[offset] & mask) == value``, leaving the counter series and the
+        preceding SYNC state untouched.
+
+        Keys may be frame IDs (``"0x400"``/1024), frame names
+        (``"CCU_TimeSync"``) or rolling-counter signal names
+        (``"SYNC_FC_Sequencecnt"``, most specific first); values are parsed
+        ``(byte, mask, value)`` tuples.
+
+        Returns:
+            Number of groups that received a gate.
+        """
+        by_id: dict[int, tuple[int, int, int]] = {}
+        by_name: dict[str, tuple[int, int, int]] = {}
+        for key, gate in (overrides or {}).items():
+            if isinstance(key, int):
+                by_id[key] = gate
+                continue
+            key_str = str(key)
+            try:
+                by_id[int(key_str, 0)] = gate
+            except ValueError:
+                by_name[key_str] = gate
+
+        applied = 0
+        for prot_list in self.messages.values():
+            for prot in prot_list:
+                if prot.rolling_counter_signal is None:
+                    continue
+                gate = by_name.get(prot.rolling_counter_signal.name)
+                if gate is None and prot.frame_name:
+                    gate = by_name.get(prot.frame_name)
+                if gate is None:
+                    gate = by_id.get(prot.frame_id)
+                if gate is None:
+                    continue
+                prot.rc_skip_when = gate
+                applied += 1
+        return applied
 
     def merge(self, other: "DBCProtectionMap") -> int:
         """Merge another DBCProtectionMap into this one.

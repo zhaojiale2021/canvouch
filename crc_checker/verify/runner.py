@@ -394,6 +394,8 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
         ("skip", "CRC skip list removed"),
         ("auto_classify", "CRC auto-classify (DBC comments)"),
         ("overrides", "CRC overrides applied"),
+        ("message_profiles", "Per-message E2E profiles applied"),
+        ("rc_skip", "RC skip gates applied"),
     ):
         if counts.get(key):
             notes.append(f"{label}: {counts[key]} groups")

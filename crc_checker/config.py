@@ -41,9 +41,12 @@ from crc_checker.crc.custom import parse_custom_crc
 from crc_checker.crc.diagnostics import (
     drop_list_profiles_without_list,
     parse_dataid_list,
+    parse_rc_skip_gate,
     warn_crc_width_mismatches,
 )
-from crc_checker.crc.profiles import load_profiles
+from crc_checker.crc.profiles import (
+    BUILTIN_PROFILES, load_profiles, profile_key_from_hint,
+)
 from crc_checker.dataid.parser import (
     DataIDMap,
     load_dataid_mappings,
@@ -87,6 +90,7 @@ class RunConfig:
     crc_overrides: dict[str, str] = field(default_factory=dict)  # frame id/name → preset
     crc_profiles: dict = field(default_factory=dict)  # profile key → field overrides
     crc_profile_by_width: bool = False          # select profile from CRC signal width
+    crc_message_profiles: dict = field(default_factory=dict)  # frame/signal → profile key
     crc_range_overrides: dict = field(default_factory=dict)  # frame/signal → range dict
     crc_dataid_lists: dict = field(default_factory=dict)  # frame/signal → 16-byte P02 DataIDList
     crc_skip: list = field(default_factory=list)  # frame ids/names/signals to skip
@@ -114,6 +118,7 @@ class RunConfig:
     max_report_sections: int | None = None      # Per-report section cap (0 = unlimited)
     rc_max_valid: int | None = None             # Max valid RC value (None = auto from bit length)
     rc_max_delta: int = 1                       # Max accepted counter jump (OkSomeLost up to this)
+    rc_skip_when: dict = field(default_factory=dict)  # frame/signal → (byte, mask, value) skip gate
 
     # Derived / resolved fields
     _resolved_paths: dict = field(default_factory=dict, repr=False)
@@ -390,19 +395,22 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     3. per-message DataIDLists (Profile 2),
     4. skip list (signals that only look protected),
     5. DBC-comment auto-classification,
-    6. per-message range overrides, then explicit per-message overrides,
-    7. drop Profile-2 checksums that still have no DataIDList.
+    6. explicit per-message profiles (`crc.message_profiles`),
+    7. per-message range overrides, then explicit per-message overrides,
+    8. drop Profile-2 checksums that still have no DataIDList,
+    9. per-message rolling-counter skip gates (protocol companion frames).
 
     Range overrides run after auto-classification so an explicit user range
     always wins over the global range that a reclassified group falls back to.
 
     Returns:
         Counts per step, for verbose logging (keys: profiles, dataid_lists,
-        dataid_list_dropped, range_overrides, skip, auto_classify, overrides).
+        dataid_list_dropped, range_overrides, skip, auto_classify, overrides,
+        message_profiles, rc_skip).
     """
     counts = {"profiles": 0, "dataid_lists": 0, "dataid_list_dropped": 0,
               "range_overrides": 0, "skip": 0, "auto_classify": 0,
-              "overrides": 0}
+              "overrides": 0, "message_profiles": 0, "rc_skip": 0}
 
     crc_params = cfg.build_crc_params()
     if crc_params:
@@ -428,6 +436,12 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
         counts["auto_classify"] = protection_map.apply_comment_classification(
             crc_params, fallback_range=global_range, profiles=profiles)
 
+    # Explicit per-message profiles win over a generic DBC comment, but run
+    # before DataIDLists so the newly assigned P02/P22 group receives one.
+    if cfg.crc_message_profiles:
+        counts["message_profiles"] = protection_map.apply_message_profiles(
+            cfg.crc_message_profiles, profiles)
+
     # After classification, so lists only land on P02/P22 groups (a message
     # may carry several E2E instances with different profiles).
     if cfg.crc_dataid_lists:
@@ -450,6 +464,8 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
 
     protection_map.apply_rc_config(
         max_valid=cfg.rc_max_valid, max_delta=cfg.rc_max_delta)
+    if cfg.rc_skip_when:
+        counts["rc_skip"] = protection_map.apply_rc_skip(cfg.rc_skip_when)
 
     warn_crc_width_mismatches(cfg.warnings, protection_map)
 
@@ -482,6 +498,9 @@ CONFIG_SCHEMA_DOC = """
     //                                   // (2 bytes -> Profile 5, 1 -> Profile 1;
     //                                   // P2/P4/P6/P7/P8/P11/P22 need a comment or
     //                                   // crc.profiles key)
+    // "message_profiles": {            // explicit per-message profile, for a DBC
+    //   "0x400": "p02"                  // comment that does not name one (keys:
+    // },                                // frame id/name or checksum signal name)
     // "profiles": {                    // per-profile overrides; unlisted fields keep
     //   "p01": {                       // the built-in value
     //     "preset": "CRC8/SAE-J1850-ZERO",   // CRC preset name
@@ -568,8 +587,14 @@ CONFIG_SCHEMA_DOC = """
   "rc": {
     "max_valid": 14,                     // Max valid RC value before wrap to 0
                                          // (null = auto: 2^length - 1)
-    "max_delta": 1                       // Max accepted counter jump; 1 = strict,
+    "max_delta": 1,                      // Max accepted counter jump; 1 = strict,
                                          // >1 reports small gaps as OkSomeLost
+    // "skip_when": {                    // Skip continuity checking for protocol
+    //   "0x400": [0, 8, 8]              // companion frames that repeat the counter
+    // }                                 // (e.g. CanTSyn FUP: byte0 bit 0x08).
+                                         // Keys: frame id/name or RC signal name;
+                                         // value: [byte, mask, value] or
+                                         // {"byte":0,"mask":8,"value":8}.
   }
 }
 """
@@ -587,7 +612,7 @@ _SECTION_KEYS = {
     "crc": {
         "preset", "custom", "byte_swap", "auto_classify", "overrides",
         "profiles", "profile_by_width", "range_overrides", "dataid_lists",
-        "skip",
+        "message_profiles", "skip",
     },
     "range": {"mode", "start_byte", "end_byte"},
     "dataid": {
@@ -600,7 +625,7 @@ _SECTION_KEYS = {
         "checksum_patterns", "rc_patterns",
     },
     "output": {"format", "file", "only_failures", "max_report_sections"},
-    "rc": {"max_valid", "max_delta"},
+    "rc": {"max_valid", "max_delta", "skip_when"},
 }
 _CHECKSUM_TYPES = {"crc", "sum", "sum_xor", "xor_seed"}
 
@@ -762,6 +787,22 @@ def load_config(config_path: str) -> RunConfig:
             _optional_type(profile, dict, f"crc.profiles[{key!r}]")
         # Validate nested profile fields/domains (preset, layout, counter max).
         load_profiles(cfg.crc_profiles)
+        # Explicit per-message profile assignment (frame id/name/signal → profile).
+        # Needed when the DBC comment does not name the E2E profile (e.g. a bare
+        # "CRC" comment on a CanTSyn message whose layout is Profile 2/22).
+        raw_message_profiles = crc.get("message_profiles") or {}
+        _optional_type(raw_message_profiles, dict, "crc.message_profiles")
+        available_profiles = set(BUILTIN_PROFILES) | {
+            str(key).lower() for key in cfg.crc_profiles}
+        cfg.crc_message_profiles = {}
+        for key, hint in raw_message_profiles.items():
+            _optional_type(hint, str, f"crc.message_profiles[{key!r}]")
+            resolved = (hint.lower() if hint.lower() in available_profiles
+                        else profile_key_from_hint(hint))
+            if resolved is None or resolved not in available_profiles:
+                raise ValueError(
+                    f"crc.message_profiles[{key!r}]: unknown profile {hint!r}")
+            cfg.crc_message_profiles[key] = resolved
         for key, override in cfg.crc_range_overrides.items():
             _optional_type(override, dict, f"crc.range_overrides[{key!r}]")
             unknown = set(override) - {"mode", "start_byte", "end_byte"}
@@ -935,6 +976,15 @@ def load_config(config_path: str) -> RunConfig:
         if raw_delta is not None:
             cfg.rc_max_delta = _require_int(raw_delta, "rc.max_delta",
                                             minimum=1)
+        raw_skip = rc_cfg.get("skip_when")
+        if raw_skip:
+            _optional_type(raw_skip, dict, "rc.skip_when")
+            cfg.rc_skip_when = {}
+            for key, gate in raw_skip.items():
+                try:
+                    cfg.rc_skip_when[key] = parse_rc_skip_gate(gate)
+                except ValueError as exc:
+                    raise ValueError(f"rc.skip_when[{key!r}]: {exc}") from exc
 
     # Resolve relative paths
     cfg.resolve_paths(base_dir)

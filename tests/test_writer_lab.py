@@ -169,6 +169,32 @@ def test_lab_p22_dataid_list(client):
     assert response.json()["output_hex"].startswith("0E")
 
 
+def test_lab_p22_offset_leaves_leading_byte_unprotected(client):
+    """P22 with CRC at byte 1 ignores byte 0 (CanTSyn type byte)."""
+    protected = client.post("/api/e2e-lab", json={
+        "profile": "p22",
+        "data": "20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "action": "protect",
+        "crc_offset": 1,
+        "dataid_list": list(range(1, 17)),
+    })
+    assert protected.status_code == 200, protected.text
+    out = protected.json()["output_hex"]
+
+    # Flipping the leading type byte must not invalidate the CRC.
+    changed = out.split()
+    changed[0] = "28"
+    verified = client.post("/api/e2e-lab", json={
+        "profile": "p22",
+        "data": " ".join(changed),
+        "action": "verify",
+        "crc_offset": 1,
+        "dataid_list": list(range(1, 17)),
+    })
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["passed"] is True
+
+
 def test_lab_requires_p22_list(client):
     """P02/P22 without a DataIDList is a 400."""
     response = client.post("/api/e2e-lab", json={

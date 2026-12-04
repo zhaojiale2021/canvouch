@@ -30,6 +30,13 @@ def generate_example_config(output_path: str):
                 "\"range\": {\"mode\": \"custom_range\", \"start_byte\": 0, \"end_byte\": -1}}}"
             ),
             "profiles": {},
+            "_message_profiles_comment": (
+                "Explicit per-message E2E profile when the DBC comment does not "
+                "name one (e.g. CanTSyn: Byte0 type, CRC at byte1, Profile 2). "
+                "Keys are frame ids/names or checksum signal names, values are "
+                "profile keys/hints. Example: {\"0x400\": \"p02\"}"
+            ),
+            "message_profiles": {},
             "_dataid_lists_comment": (
                 "Profile 2/22 only: a 16-byte DataIDList per message, indexed by the "
                 "counter low nibble. Example: "
@@ -73,7 +80,13 @@ def generate_example_config(output_path: str):
         "rc": {
             "_comment": "Optional RC range config. Remove to auto-detect from bit length.",
             "max_valid": None,
-            "max_delta": 1
+            "max_delta": 1,
+            "_skip_when_comment": (
+                "Skip continuity checking for protocol companion frames that repeat "
+                "the counter, e.g. CanTSyn FUP: {\"0x400\": [0, 8, 8]}. Keys are "
+                "frame ids/names or RC signal names; value = [byte, mask, value]."
+            ),
+            "skip_when": {}
         }
     }
     with open(output_path, "w", encoding="utf-8") as f:
