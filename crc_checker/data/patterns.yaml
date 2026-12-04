@@ -25,7 +25,7 @@ rolling_counter:
   prefix:
     - '(?i)^(rolling.?counter|rolling_?cntr|rc_|live.?counter|alive.?counter|alive_)'
   suffix:
-    - '(?i)(_counter$|_counter_[0-9]+$|_alive$|_alive_[0-9]+$|_msgcntr$|_msgcntr[0-9]*$|_messagecounter$|_messagecounter[0-9]*$|_message_counter$|_message_counter[0-9]*$|_alivecounter[0-9]*$|_alivecnt[0-9]*$|_cntr$|_cntr[0-9]*$|cntr$|cntr[0-9]*$|_rollgcntr$|_rollgcntr[0-9]*$|_rollgcntr[0-9]+_[0-9]+[a-z]*$|_rollingcounter$|_rollingcounter_[0-9]+$|_rollingcounter[0-9]*$)'
+    - '(?i)(_counter$|_counter_[0-9]+$|_alive$|_alive_[0-9]+$|_msgcntr$|_msgcntr[0-9]*$|_messagecounter$|_messagecounter[0-9]*$|_message_counter$|_message_counter[0-9]*$|_alivecounter[0-9]*$|_alivecnt[0-9]*$|_cntr$|_cntr[0-9]*$|cntr$|cntr[0-9]*$|_rollgcntr$|_rollgcntr[0-9]*$|_rollgcntr[0-9]+_[0-9]+[a-z]*$|_rollingcounter$|_rollingcounter_[0-9]+$|_rollingcounter[0-9]*$|_sequencecnt$)'
   exclude:
     - '(?i)block_?counter'
 

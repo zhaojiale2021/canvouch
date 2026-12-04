@@ -9,7 +9,10 @@ One bus can mix several E2E profiles (selected per message):
   CRC in the first byte of the protected view. ``p01`` is DATAID_BOTH;
   ``p01a``/``p01l``/``p01n`` are ALT/LOW/NIBBLE.
 * Profile 2 — 8-bit CRC8/H2F over ``counter | payload``, appending
-  ``DataIDList[counter]``. The 16-byte list is per message (``crc.dataid_lists``).
+  ``DataIDList[counter]``. The protected range starts at the CRC field's byte
+  (the E2E header may follow a leading transport/type byte), so bytes before
+  the header stay outside the CRC. The 16-byte list is per message
+  (``crc.dataid_lists``).
 * Profile 4 — 32-bit CRC32/AUTOSAR over ``length | counter | DataID |
   payload``; the DataID is an explicit header field, so it is not injected.
 * Profile 6 — 16-bit CRC16/CCITT over ``length | counter | payload`` with the
@@ -74,6 +77,11 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
     range_mode: str = ""               # "" = inherit | exclude_crc | custom_range
     range_start: int = 0
     range_end: int = -1                # -1 = end of payload
+    # Start the protected range at the CRC field byte instead of byte 0.
+    # Profiles 2/22 allow the E2E header at a non-zero offset (e.g. a leading
+    # transport/type byte), and bytes before the header are not protected.
+    # The CRC field itself is still excluded from the CRC input as usual.
+    range_from_crc: bool = False
     counter_max_valid: int | None = None   # max rolling counter value (None = 2^n - 1)
     max_delta_counter: int | None = None   # max accepted counter jump (None = global)
     # True when counter_max_valid came from crc.profiles, so the width
@@ -125,7 +133,7 @@ _PROFILE_FIELDS = frozenset(
 _INT_PROFILE_FIELDS = frozenset({"crc_width", "range_start", "range_end",
                                  "dataid_list_index_byte", "header_crc_offset",
                                  "dataid_nibble_offset"})
-_BOOL_PROFILE_FIELDS = frozenset({"byte_swap", "dataid_in_crc"})
+_BOOL_PROFILE_FIELDS = frozenset({"byte_swap", "dataid_in_crc", "range_from_crc"})
 _FIELD_RANGE_FIELDS = frozenset({"length_field", "dataid_field"})
 _ENUM_PROFILE_FIELDS = {
     "dataid_position": ("append", "prepend"),
@@ -221,6 +229,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # nibble of byte 1 (the DBC RC signal, when present, is not needed).
         dataid_position="append", dataid_mode="low", dataid_list_index_byte=1,
         byte_swap=False, range_mode="custom_range", range_start=0, range_end=-1,
+        range_from_crc=True,
     ),
     "p04": E2EProfile(
         key="p04", name="Profile 4", preset="CRC32/AUTOSAR", crc_width=32,
@@ -285,6 +294,7 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         # with DataIDList[counter] and support for a non-zero E2E offset.
         dataid_position="append", dataid_mode="low", dataid_list_index_byte=1,
         byte_swap=False, range_mode="custom_range", range_start=0, range_end=-1,
+        range_from_crc=True,
     ),
 }
 

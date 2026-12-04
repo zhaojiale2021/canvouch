@@ -53,6 +53,52 @@ def parse_dataid_list(value) -> bytes:
     return data
 
 
+def parse_rc_skip_gate(value) -> tuple[int, int, int]:
+    """Parse one ``rc.skip_when`` gate as ``(byte, mask, value)``.
+
+    A gate skips rolling-counter continuity checking for frames matching
+    ``(data[byte] & mask) == value``. It is for protocol companion frames that
+    repeat the previous counter (e.g. CanTSyn FUP, where byte 0 bit 0x08 marks
+    the follow-up that reuses the SYNC sequence counter).
+
+    Accepts ``[byte, mask, value]`` or ``{"byte": .., "mask": .., "value": ..}``.
+    Raises ValueError for a malformed gate so a typo fails at config load.
+    """
+    if isinstance(value, dict):
+        unknown = set(value) - {"byte", "mask", "value"}
+        if unknown:
+            raise ValueError(
+                "RC skip gate has unknown field(s): "
+                + ", ".join(sorted(map(str, unknown))))
+        missing = {"byte", "mask", "value"} - set(value)
+        if missing:
+            raise ValueError(
+                "RC skip gate is missing field(s): "
+                + ", ".join(sorted(missing)))
+        parts = (value["byte"], value["mask"], value["value"])
+    elif isinstance(value, (list, tuple)) and len(value) == 3:
+        parts = tuple(value)
+    else:
+        raise ValueError(
+            "RC skip gate must be [byte, mask, value] or an object with "
+            "byte/mask/value")
+
+    if any(isinstance(part, bool) or not isinstance(part, int) for part in parts):
+        raise ValueError("RC skip gate fields must be integers")
+    byte, mask, expected = parts
+    if byte < 0:
+        raise ValueError("RC skip gate byte must be >= 0")
+    if not 1 <= mask <= 0xFF:
+        raise ValueError("RC skip gate mask must be 1..255")
+    if not 0 <= expected <= 0xFF:
+        raise ValueError("RC skip gate value must be 0..255")
+    if expected & ~mask & 0xFF:
+        raise ValueError(
+            "RC skip gate value has bits outside the mask "
+            f"(value 0x{expected:02X}, mask 0x{mask:02X})")
+    return (byte, mask, expected)
+
+
 def drop_list_profiles_without_list(warnings: list[str], protection_map) -> int:
     """Drop Profile-2/22 checksums that have no DataIDList.
 

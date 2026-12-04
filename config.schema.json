@@ -141,6 +141,14 @@
           "default": false,
           "description": "Select the E2E profile from the CRC signal width."
         },
+        "message_profiles": {
+          "type": "object",
+          "description": "Explicit per-message E2E profile, keyed by frame id/name or checksum signal name. Use when the DBC comment does not name a profile (e.g. a bare 'CRC' comment on a Profile 2 message).",
+          "additionalProperties": {
+            "type": "string",
+            "description": "Profile key (p02/p22/...) or hint ('Profile 2')."
+          }
+        },
         "range_overrides": {
           "type": "object",
           "description": "Per-message/signal CRC range, keyed by frame id/name/signal.",
@@ -459,6 +467,36 @@
           "minimum": 1,
           "default": 1,
           "description": "Largest accepted counter jump; 1 = strict, >1 reports small gaps as OkSomeLost."
+        },
+        "skip_when": {
+          "type": "object",
+          "description": "Per-message RC skip gates: skip continuity checking when (data[byte] & mask) == value. For protocol companion frames that repeat the previous counter (e.g. CanTSyn FUP, byte0 bit 0x08). Keys are frame ids/names or RC signal names.",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "array",
+                "prefixItems": [
+                  {"type": "integer", "minimum": 0},
+                  {"type": "integer", "minimum": 1, "maximum": 255},
+                  {"type": "integer", "minimum": 0, "maximum": 255}
+                ],
+                "items": false,
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "[byte, mask, value]."
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["byte", "mask", "value"],
+                "properties": {
+                  "byte": {"type": "integer", "minimum": 0},
+                  "mask": {"type": "integer", "minimum": 1, "maximum": 255},
+                  "value": {"type": "integer", "minimum": 0, "maximum": 255}
+                }
+              }
+            ]
+          }
         }
       },
       "patternProperties": {

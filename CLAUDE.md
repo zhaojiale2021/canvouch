@@ -65,7 +65,9 @@ consumes `verify/` models only.
   CLI + config) and DBC-comment classification (`classify.py`: Profile 1A
   BOTH/ALT/LOW/NIBBLE, 2 / 4 / 5 / 6 / 7 / 8 / 11 BOTH/NIBBLE / 22,
   SAE-J1850, SUM8, SUM8/XOR-FF, XOR8/SEED, skip — other profile numbers are
-  skipped, not guessed). `diagnostics.py` holds `crc.dataid_lists` parsing and
+  skipped, not guessed). P02/P22 anchor their protected range at the CRC
+  field byte, so a leading token byte stays outside the CRC.
+  `diagnostics.py` holds `crc.dataid_lists` and `rc.skip_when` parsing plus
   the run-time P2/22 and width warnings.
   `CRCParams` is frozen and cached by value in `CRCVerifier`.
 - **`crc_checker/dbc/`** — `parser.py` wraps canmatrix (encoding auto-detected
@@ -87,7 +89,8 @@ consumes `verify/` models only.
   `RollingCounterVerifier` (stateful per frame-id/signal; PASS, STALE, SKIP,
   RESET, INVALID plus AUTOSAR-style `e2e_status`: Ok / OkSomeLost / Repeated /
   WrongSequence / CrcError / DataIdError / DataLengthError / Invalid, with
-  configurable `max_delta`). Consecutive failures of the same category fold
+  configurable `max_delta` and per-message `rc.skip_when` gates for companion
+  frames that repeat the counter). Consecutive failures of the same category fold
   into one verdict with `repeat_count`, while every sample stays in
   `get_series()`.
 - **`crc_checker/infer/`** — experimental no-DBC inference behind

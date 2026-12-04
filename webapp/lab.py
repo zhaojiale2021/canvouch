@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from crc_checker.core.models import CanFrame, CRCRange
 from crc_checker.crc.engine import CRCEngine
 from crc_checker.crc.profiles import BUILTIN_PROFILES, load_profiles
@@ -134,11 +136,18 @@ def _build(request):
         name="LAB_CRC", start_bit=crc_offset * 8,
         length=profile.crc_width, byte_order=byte_order)
     base_range = CRCRange(mode="custom_range", start_byte=0, end_byte=len(data))
+    crc_range = profile.layout_range(base_range)
+    if profile.range_from_crc:
+        # P02/P22: bytes before the E2E header (e.g. a leading token byte)
+        # are not protected. The CRC field itself is excluded later.
+        crc_range = replace(
+            crc_range,
+            start_byte=max(0, crc_offset - profile.header_crc_offset))
     protection = MessageProtection(
         frame_id=0x7FF, frame_name="LAB", dlc=len(data),
         checksum_signal=cs_signal,
         crc_params=profile.to_params(),
-        crc_range=profile.layout_range(base_range),
+        crc_range=crc_range,
         dataid=request.dataid,
         dataid_list=dataid_list,
         e2e_profile=profile.name,

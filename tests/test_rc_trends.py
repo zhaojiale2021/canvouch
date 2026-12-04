@@ -35,9 +35,10 @@ def _all_pages(file_path: str) -> str:
 
 
 def _frame(ts: float, rc_value: int, frame_id: int = 0x123,
-           channel: int = 0) -> CanFrame:
+           channel: int = 0, byte0: int = 0) -> CanFrame:
     """A frame whose RC signal (start_bit 56, 4-bit, LE) carries rc_value."""
     data = bytearray(8)
+    data[0] = byte0
     data[7] = rc_value & 0x0F          # start_bit 56 = byte 7, low nibble (LE)
     return CanFrame(timestamp=ts, arbitration_id=frame_id, dlc=8, data=bytes(data),
                     channel=channel)
@@ -138,6 +139,42 @@ class TestErrorFolding:
         fails = [v for v in verdicts if not v.is_pass]
         assert fails == []
         assert len(verdicts) == 4
+
+
+class TestSkipGate:
+    """``rc_skip_when`` drops protocol frames that repeat the counter (CanTSyn FUP)."""
+
+    def test_fup_frames_do_not_break_continuity(self):
+        """SYNC/FUP pairs share a counter; only SYNC frames feed the check."""
+        rc = RollingCounterVerifier()
+        prot = _prot(rc_max_valid=15)
+        prot.rc_skip_when = (0, 0x08, 0x08)   # byte0 0x28 = FUP
+        emitted = []
+        for i, value in enumerate([0, 1, 2]):
+            for byte0 in (0x20, 0x28):        # SYNC then FUP with the same counter
+                result = rc.verify(
+                    _frame(i + (0.1 if byte0 == 0x28 else 0), value, byte0=byte0),
+                    prot)
+                emitted.extend(result if isinstance(result, list)
+                               else ([result] if result else []))
+        emitted.extend(rc.flush())
+        assert [v for v in emitted if not v.is_pass] == []
+        series = rc.get_series()[(0x123, 0, "ACC_1_Counter")]
+        assert [p[1] for p in series] == [0, 1, 2]   # FUP frames are not recorded
+
+    def test_gate_with_out_of_range_offset_skips(self):
+        """A gate whose byte is outside the payload cannot match — skip it."""
+        rc = RollingCounterVerifier()
+        prot = _prot(rc_max_valid=15)
+        prot.rc_skip_when = (8, 0x01, 0x01)   # 8-byte frame has no byte 8
+        assert rc.verify(_frame(0.0, 3), prot) is None
+        assert not rc.get_series()
+
+    def test_p02_counter_wraps_at_15(self):
+        """P02 4-bit counter: 15 is valid and wraps normally to 0."""
+        verdicts = _run(RollingCounterVerifier(), [13, 14, 15, 0, 1],
+                        prot=_prot(rc_max_valid=15))
+        assert [v for v in verdicts if not v.is_pass] == []
 
 
 class TestSeries:

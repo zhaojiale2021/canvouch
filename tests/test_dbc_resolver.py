@@ -120,6 +120,8 @@ class TestSignalResolver:
         assert resolver.is_rolling_counter_signal("FCM_10_MsgCntr")
         assert resolver.is_rolling_counter_signal("FCM_2_MessageCounter")
         assert resolver.is_rolling_counter_signal("FVC_0x2E1_MessageCounter")
+        # GAC CanTSyn spells it "Sequencecnt" (CCU_TimeSync SYNC_FC_Sequencecnt).
+        assert resolver.is_rolling_counter_signal("SYNC_FC_Sequencecnt")
         # 'Cntrl' (Control) must NOT false-match: only the anchored _MsgCntr
         # suffix is a rolling counter, not the 'cntr' substring.
         assert not resolver.is_rolling_counter_signal("FCM_CntrlSysInvldNum")

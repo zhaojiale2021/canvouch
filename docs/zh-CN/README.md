@@ -216,6 +216,7 @@ rolling_counter:
 | | `auto_classify` | 按 DBC 注释逐报文选择算法 |
 | | `profile_by_width` | 2 字节 CRC → Profile 5，1 字节 → Profile 1 |
 | | `profiles` | 按 Profile 覆盖（算法、DataID 布局/模式、范围、计数器上限） |
+| | `message_profiles` | DBC 注释未写明 Profile 时逐报文指定（帧 ID/名称/信号名 → `p02` / `Profile 2`） |
 | | `dataid_lists` | Profile 2/22：逐报文 16 字节 DataIDList（数组或十六进制字符串） |
 | | `range_overrides` / `skip` | 逐报文范围 / 不校验的信号 |
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
@@ -227,6 +228,8 @@ rolling_counter:
 | | `checksum_pattern(s)` / `rc_pattern(s)` | 正则覆盖 |
 | `filter` | `frame_ids` / `max_frames` | CAN ID 过滤；帧上限（`0` = 不限，默认 6000） |
 | `rc` | `max_valid` | 计数器最大值（默认 `2^位数 - 1`） |
+| | `max_delta` | 允许的计数跳变；`1` 为严格，`>1` 将小间隔记为 `OkSomeLost` |
+| | `skip_when` | 按报文跳过计数器连续性检查 `[byte, mask, value]`，用于重复计数器的伴随帧（如 CanTSyn FUP） |
 | `output` | `format` / `file` / `only_failures` | `table`、`html` 或 `json`、输出路径、只写失败帧 |
 | | `max_report_sections` | 报告帧段上限（默认 30000，0 = 不限） |
 
