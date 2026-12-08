@@ -88,6 +88,8 @@ npm run build              # 构建到 frontend/dist,提交 dist 后部署机 gi
 | GET | `/api/jobs/{job_id}` | 查询任务状态、进度与完成结果 |
 | POST | `/api/jobs/{job_id}/cancel` | 请求取消活动任务 |
 | GET | `/api/runs/{run_id}/report.html` | 下载本次校验的 HTML 报告 |
+| GET | `/api/runs` | 最近完成的校验列表（服务端内存，重启后清空） |
+| GET | `/api/runs/{run_id}/compare/{other_id}` | 两次运行的失败对比（`run_id` 为基准，`other_id` 为当前） |
 | GET | `/api/version` | 部署版本（commit 节点），`Cache-Control: no-store` |
 
 项目模式下列表里的示例 trace 可直接点选校验（`POST /api/verify-sample`），
@@ -258,6 +260,9 @@ body 与 `/api/verify` 相同（任务状态提交），使用 `GET /api/jobs/{j
 `config` 只接受 `crc`、`range`、`dataid`、`filter`、`signals`、`rc`、`output`、
 `dbc_merge`。`dbc`/`dbcs`/`traces`、`dataid.xlsx`/`dataid.json`/`dataid.mapping_file`、
 `signals.patterns_file` 由服务端控制或直接拒绝（400）——浏览器仍不能提交路径。
+页面的「高级配置 JSON」会把这些非路径键（`crc.custom` / `crc.overrides` /
+`crc.profiles` / `crc.range_overrides` / `crc.skip` / `rc.max_gap` 等）深度合并进
+表单生成的配置；解析失败时页面禁止发起校验。
 
 ```json
 {
@@ -273,11 +278,34 @@ body 与 `/api/verify` 相同（任务状态提交），使用 `GET /api/jobs/{j
 
 响应同 `/api/verify`，其中 `project_id` 为 `"manual"`、`project.name` 为「手动配置」。
 
+### 运行历史与对比
+
+`GET /api/runs` 返回最近 20 次完成的校验（内存 LRU，重启后清空）：
+
+```json
+{"runs": [{"run_id": "DnM0oBFVUVEl", "project_id": "examples/example",
+           "trace_name": "example.blf", "created_at": "2026-12-08T12:00:00+08:00",
+           "frames": 280, "checks": 560, "passed": 560, "failed": 0,
+           "report_url": "/api/runs/DnM0oBFVUVEl/report.html"}]}
+```
+
+`GET /api/runs/{run_id}/compare/{other_id}` 以 `run_id` 为基准、`other_id` 为当前，
+按（trace、frame_id、channel、signal、algorithm）比较失败集合：
+
+```json
+{"left": {"run_id": "baseline", "...": "..."},
+ "right": {"run_id": "current", "...": "..."},
+ "new": [], "fixed": [], "unchanged": []}
+```
+
+`new` 是当前新增的失败信号，`fixed` 是已修复的，`unchanged` 是两次都失败的。
+页面的「运行历史」卡片提供同样的列表与对比表。
+
 ### 状态码
 
 | 码 | 场景 |
 |----|------|
-| 404 | 未知 `project_id`；`run_id` 不存在或报告已过期 |
+| 404 | 未知 `project_id`；`run_id`/对比记录不存在或报告已过期 |
 | 400 | 空文件、文件类型不支持、配置里出现路径字段、帧数上限不是整数、配置/trace 解析失败 |
 | 401 | 设置了 `CANVOUCH_API_TOKEN` 但请求缺少/带错 token |
 | 413 | 单文件超过 `CANVOUCH_MAX_UPLOAD_MB`，或单次请求合计超过 `CANVOUCH_MAX_REQUEST_MB` |

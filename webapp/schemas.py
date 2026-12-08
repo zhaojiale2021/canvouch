@@ -81,6 +81,46 @@ class CancelResponse(BaseModel):
     cancel_requested: bool
 
 
+class RunSummary(BaseModel):
+    """One finished run in the history list."""
+
+    run_id: str
+    project_id: str
+    trace_name: str
+    created_at: str
+    frames: int = 0
+    checks: int = 0
+    passed: int = 0
+    failed: int = 0
+    report_url: str = ""
+
+
+class RunsResponse(BaseModel):
+    """Finished runs, newest first (server memory, not persisted)."""
+
+    runs: list[RunSummary]
+
+
+class FailingSignal(BaseModel):
+    """One failing signal identity in a run comparison."""
+
+    trace: str
+    frame_id: str
+    channel: int
+    signal: str
+    algorithm: str
+
+
+class RunCompareResponse(BaseModel):
+    """New/fixed/unchanged failures between two finished runs."""
+
+    left: RunSummary
+    right: RunSummary
+    new: list[FailingSignal]
+    fixed: list[FailingSignal]
+    unchanged: list[FailingSignal]
+
+
 class VersionInfo(BaseModel):
     """One revision snapshot; fields are ``None`` when git is unavailable."""
 

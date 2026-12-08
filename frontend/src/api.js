@@ -262,3 +262,15 @@ export function cancelJob(jobId) {
     method: 'POST',
   })
 }
+
+/** 服务端最近完成的校验（仅当前进程，重启后清空）。 */
+export function fetchRuns() {
+  return request('/api/runs')
+}
+
+/** 对比两次已完成校验：新增 / 修复 / 未变化的失败信号。 */
+export function compareRuns(leftId, rightId) {
+  return request(
+    `/api/runs/${encodeURIComponent(leftId)}/compare/${encodeURIComponent(rightId)}`,
+  )
+}

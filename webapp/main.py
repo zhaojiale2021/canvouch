@@ -50,6 +50,8 @@ from webapp.schemas import (
     LimitsResponse,
     PresetsResponse,
     ProjectsResponse,
+    RunCompareResponse,
+    RunsResponse,
     VersionResponse,
 )
 from webapp.lab import LabError, profile_entries, run_lab
@@ -646,6 +648,20 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         return {"job_id": job_id,
                 "status": "cancelled" if status == "queued" else status,
                 "cancel_requested": True}
+
+    @api.get("/api/runs", response_model=RunsResponse)
+    def list_runs() -> dict:
+        """Return the finished runs kept in the server's LRU cache."""
+        return {"runs": run_store.summaries()}
+
+    @api.get("/api/runs/{run_id}/compare/{other_id}",
+             response_model=RunCompareResponse)
+    def compare_runs(run_id: str, other_id: str) -> dict:
+        """Compare the failing signals of two finished runs."""
+        comparison = run_store.compare(run_id, other_id)
+        if comparison is None:
+            raise HTTPException(404, "运行记录不存在或已过期,请重新校验")
+        return comparison
 
     @api.get("/api/runs/{run_id}/{filename}.html")
     def run_report(run_id: str, filename: str) -> FileResponse:

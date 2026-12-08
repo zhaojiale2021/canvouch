@@ -191,6 +191,7 @@
           :presets="presets"
           :preset-error="presetError"
           :disabled="running"
+          @update:invalid="manualInvalid = $event"
         />
 
         <div class="options">
@@ -308,6 +309,8 @@
         <ResultPanel :result="result" />
       </el-card>
 
+      <HistoryPanel class="block" :refresh-key="result?.run_id || ''" />
+
       <E2eLab class="block" />
     </main>
   </div>
@@ -318,6 +321,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import VersionPanel from './components/VersionPanel.vue'
 import ResultPanel from './components/ResultPanel.vue'
+import HistoryPanel from './components/HistoryPanel.vue'
 import E2eLab from './components/E2eLab.vue'
 import ManualOptionsForm from './components/ManualOptionsForm.vue'
 import ProjectSelector from './components/ProjectSelector.vue'
@@ -352,6 +356,8 @@ const frameMode = ref('config')
 const customFrames = ref(null)
 const onlyFailures = ref(false)
 const manualConfig = ref({})
+// 高级配置 JSON 解析失败时禁止发起校验，避免用上一次的旧配置静默运行。
+const manualInvalid = ref(false)
 const resultPanel = ref(null)
 
 const {
@@ -418,6 +424,7 @@ const runnable = computed(() =>
         dbcFiles: dbcFiles.value,
         traceFile: selectedFile.value,
         running: running.value,
+        invalid: manualInvalid.value,
       }),
 )
 

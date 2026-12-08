@@ -143,9 +143,13 @@ consumes `verify/` models only.
 committed). `webapp/catalog.py` scans `projects/` (or `CANVOUCH_PROJECTS_DIR`,
 falling back to `examples/`) and exposes project **ids** only — the browser never
 sends paths. `webapp/service.py` bridges the shared runner to the web and caches
-finished runs (LRU 20) under `data/web/runs/<run_id>/`. `POST /api/verify-manual`
+finished runs (LRU 20) under `data/web/runs/<run_id>/`; `GET /api/runs` and
+`/api/runs/{id}/compare/{other}` back the history/compare card.
+`POST /api/verify-manual`
 adds a project-less mode: uploaded DBC/trace/DataID plus a page-filled config;
-`_manual_config()` overwrites every path and rejects path-bearing keys.
+`_manual_config()` overwrites every path and rejects path-bearing keys. The
+manual form also accepts an advanced JSON fragment (deep-merged over the form)
+and saves named configurations in localStorage.
 `webapp/version.py` reports the running commit vs. the deploy directory commit.
 Optional `CANVOUCH_API_TOKEN` gates every `/api/*` call (`X-API-Token` or Bearer);
 uploads are capped per file (`CANVOUCH_MAX_UPLOAD_MB`, 200) and per request

@@ -14,10 +14,12 @@ import shutil
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from crc_checker.config import DEFAULT_MAX_FRAMES, RunConfig, load_config
+from crc_checker.report.ci import failing_keys
 from crc_checker.report.html import write_html
 from crc_checker.report.trends import (RC_MAX_POINTS, count_rc_episodes,
                                        minmax_decimate, split_trend_points,
@@ -698,6 +700,41 @@ def _report_files(html_path: Path) -> list[Path]:
                           if pattern.search(p.name)]
 
 
+def _outcome_summary(outcome: "RunOutcome") -> dict:
+    """Compact run metadata for the history list / compare header."""
+    reports = outcome.payload.get("reports", []) or []
+    frames = checks = passed = 0
+    for report in reports:
+        summary = report.get("summary") or {}
+        frames += summary.get("frames", 0) or 0
+        checks += summary.get("checks", 0) or 0
+        passed += summary.get("passed", 0) or 0
+    return {
+        "run_id": outcome.run_id,
+        "project_id": outcome.project_id,
+        "trace_name": outcome.trace_name,
+        "created_at": datetime.fromtimestamp(
+            outcome.created_at).astimezone().isoformat(timespec="seconds"),
+        "frames": frames,
+        "checks": checks,
+        "passed": passed,
+        "failed": checks - passed,
+        "report_url": (f"/api/runs/{outcome.run_id}/report.html"
+                       if outcome.html_path else ""),
+    }
+
+
+def _failing_row(key: tuple) -> dict:
+    trace, frame_id, channel, signal, algorithm = key
+    return {
+        "trace": trace,
+        "frame_id": f"0x{int(frame_id or 0):03X}",
+        "channel": channel,
+        "signal": signal,
+        "algorithm": algorithm,
+    }
+
+
 @dataclass
 class RunStore:
     """Keeps the last ``max_runs`` finished runs' reports, newest first.
@@ -782,6 +819,36 @@ class RunStore:
             if outcome is not None:
                 outcome.last_access = time.time()
             return outcome
+
+    def summaries(self) -> list[dict]:
+        """Finished runs, newest first, for the history/compare view."""
+        with self._lock:
+            outcomes = list(self._runs.values())
+        outcomes.sort(key=lambda outcome: outcome.created_at, reverse=True)
+        return [_outcome_summary(outcome) for outcome in outcomes]
+
+    def compare(self, left_id: str, right_id: str) -> dict | None:
+        """Failures new/fixed between two cached runs (``None`` if missing).
+
+        ``left`` is the baseline, ``right`` the current run: ``new`` contains
+        failures present in the right run only, ``fixed`` those that disappeared.
+        """
+        with self._lock:
+            left = self._runs.get(left_id)
+            right = self._runs.get(right_id)
+        if left is None or right is None:
+            return None
+        left_keys = failing_keys(left.payload)
+        right_keys = failing_keys(right.payload)
+        return {
+            "left": _outcome_summary(left),
+            "right": _outcome_summary(right),
+            "new": [_failing_row(key) for key in sorted(right_keys - left_keys)],
+            "fixed": [_failing_row(key)
+                      for key in sorted(left_keys - right_keys)],
+            "unchanged": [_failing_row(key)
+                          for key in sorted(left_keys & right_keys)],
+        }
 
     def acquire_report(self, run_id: str, filename: str) -> ReportLease | None:
         """Resolve and lease a report atomically, returning ``None`` if absent.

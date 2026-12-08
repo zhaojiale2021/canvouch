@@ -7,6 +7,52 @@
       :title="`算法列表加载失败：${presetError}（仍可手填配置或按 DBC 注释识别）`"
     />
 
+    <div class="option saved-configs">
+      <span class="option-label">已保存配置</span>
+      <el-select
+        v-model="savedName"
+        :disabled="disabled"
+        size="small"
+        clearable
+        placeholder="本机保存的配置"
+        class="saved-select"
+      >
+        <el-option
+          v-for="name in savedNames"
+          :key="name"
+          :label="name"
+          :value="name"
+        />
+      </el-select>
+      <el-button
+        size="small"
+        :disabled="!savedName || disabled"
+        @click="loadSaved"
+        >载入</el-button
+      >
+      <el-input
+        v-model="saveName"
+        :disabled="disabled"
+        size="small"
+        placeholder="配置名"
+        class="save-name"
+      />
+      <el-button
+        size="small"
+        :disabled="!saveName || disabled"
+        @click="saveCurrent"
+        >保存</el-button
+      >
+      <el-button
+        size="small"
+        type="danger"
+        plain
+        :disabled="!savedName || disabled"
+        @click="removeSaved"
+        >删除</el-button
+      >
+    </div>
+
     <div class="option">
       <span class="option-label">算法</span>
       <el-select
@@ -175,6 +221,28 @@
               placeholder="如 0x0000（留空 = 不使用）"
             />
           </div>
+          <div class="option option-column">
+            <span class="option-label">高级配置 JSON</span>
+            <el-input
+              v-model="advancedJson"
+              :disabled="disabled"
+              type="textarea"
+              :rows="6"
+              class="advanced-json"
+              placeholder="可直接填写 CLI 配置片段：crc.custom / crc.overrides / crc.profiles / crc.range_overrides / crc.message_profiles / crc.skip / rc 等；路径项由服务端按上传文件生成"
+            />
+            <span class="muted"
+              >留空 =
+              只使用上方表单；填写的键会深度合并并覆盖表单生成的值。</span
+            >
+            <el-alert
+              v-if="advancedError"
+              type="error"
+              :closable="false"
+              :title="advancedError"
+              class="advanced-error"
+            />
+          </div>
         </div>
       </el-collapse-item>
     </el-collapse>
@@ -182,8 +250,14 @@
 </template>
 
 <script setup>
-import { reactive, watch } from 'vue'
-import { buildManualConfig } from '../manualConfig.js'
+import { computed, reactive, ref, watch } from 'vue'
+import {
+  buildManualConfig,
+  deleteNamedConfig,
+  mergeAdvancedConfig,
+  readSavedConfigs,
+  saveNamedConfig,
+} from '../manualConfig.js'
 
 defineProps({
   mode: { type: String, required: true },
@@ -192,7 +266,7 @@ defineProps({
   disabled: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['update:config'])
+const emit = defineEmits(['update:config', 'update:invalid'])
 
 const form = reactive({
   preset: '',
@@ -214,10 +288,46 @@ const form = reactive({
   rcPattern: '',
 })
 
-watch(form, (state) => emit('update:config', buildManualConfig(state)), {
-  deep: true,
-  immediate: true,
-})
+// 高级配置是 CLI 配置的 JSON 片段；路径项仍由服务端按上传文件生成。
+const advancedJson = ref('')
+const advancedError = ref('')
+const storage = globalThis.localStorage
+const savedConfigs = ref(readSavedConfigs(storage))
+const savedNames = computed(() => Object.keys(savedConfigs.value).sort())
+const savedName = ref('')
+const saveName = ref('')
+
+function loadSaved() {
+  const snapshot = savedConfigs.value[savedName.value]
+  if (!snapshot) return
+  Object.assign(form, snapshot.form || {})
+  advancedJson.value = snapshot.advancedJson || ''
+}
+
+function saveCurrent() {
+  const snapshot = { form: { ...form }, advancedJson: advancedJson.value }
+  savedConfigs.value = saveNamedConfig(storage, saveName.value, snapshot)
+  savedName.value = saveName.value.trim()
+}
+
+function removeSaved() {
+  savedConfigs.value = deleteNamedConfig(storage, savedName.value)
+  savedName.value = ''
+}
+
+watch(
+  [form, advancedJson],
+  ([state, text]) => {
+    const { config, error } = mergeAdvancedConfig(
+      buildManualConfig(state),
+      text,
+    )
+    advancedError.value = error
+    emit('update:invalid', Boolean(error))
+    if (!error) emit('update:config', config)
+  },
+  { deep: true, immediate: true },
+)
 </script>
 
 <style scoped>
@@ -238,5 +348,26 @@ watch(form, (state) => emit('update:config', buildManualConfig(state)), {
 }
 .advanced {
   margin-top: 2px;
+}
+.saved-configs {
+  flex-wrap: wrap;
+}
+.saved-select {
+  width: 190px;
+}
+.save-name {
+  width: 140px;
+}
+.option-column {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.advanced-json {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.advanced-error {
+  margin-top: 4px;
 }
 </style>

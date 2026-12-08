@@ -4,10 +4,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  MANUAL_CONFIGS_KEY,
   buildManualConfig,
+  deepMerge,
+  deleteNamedConfig,
   manualCanRun,
+  mergeAdvancedConfig,
   parseFrameIds,
+  readSavedConfigs,
   resultProjectLabel,
+  saveNamedConfig,
 } from '../src/manualConfig.js'
 
 test('parseFrameIds 支持逗号/空格/分号,忽略空项', () => {
@@ -101,6 +107,56 @@ test('manualCanRun 需要至少一个 DBC + trace + 非运行中', () => {
   assert.equal(manualCanRun({ ...base, dbcFiles: [] }), false)
   assert.equal(manualCanRun({ ...base, traceFile: null }), false)
   assert.equal(manualCanRun({ ...base, running: true }), false)
+  assert.equal(manualCanRun({ ...base, invalid: true }), false)
+})
+
+test('deepMerge 递归合并对象、数组整体覆盖', () => {
+  assert.deepEqual(
+    deepMerge({ crc: { preset: 'A', skip: [1] } }, { crc: { skip: [2, 3] } }),
+    { crc: { preset: 'A', skip: [2, 3] } },
+  )
+})
+
+test('mergeAdvancedConfig 解析并覆盖表单生成的值', () => {
+  const base = buildManualConfig({ preset: 'CRC8/SAE-J1850' })
+  const { config, error } = mergeAdvancedConfig(
+    base,
+    '{"crc": {"custom": {"width": 8, "poly": "0x1D"}}, "rc": {"max_gap": 2}}',
+  )
+  assert.equal(error, '')
+  assert.deepEqual(config.crc.custom, { width: 8, poly: '0x1D' })
+  assert.equal(config.crc.preset, 'CRC8/SAE-J1850')
+  assert.equal(config.rc.max_gap, 2)
+})
+
+test('mergeAdvancedConfig 解析失败时不产出新配置', () => {
+  const base = buildManualConfig({})
+  const { config, error } = mergeAdvancedConfig(base, '{not json')
+  assert.equal(config, base)
+  assert.match(error, /JSON/)
+  assert.match(mergeAdvancedConfig(base, '[]').error, /JSON 对象/)
+})
+
+function fakeStorage() {
+  const data = new Map()
+  return {
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+  }
+}
+
+test('已保存配置在 localStorage 里往返并删除', () => {
+  const storage = fakeStorage()
+  const snapshot = { form: { preset: 'A' }, advancedJson: '{"rc":{}}' }
+  let saved = saveNamedConfig(storage, '  车端A  ', snapshot)
+  assert.deepEqual(Object.keys(saved), ['车端A'])
+  assert.deepEqual(readSavedConfigs(storage)['车端A'], snapshot)
+  assert.ok(storage.getItem(MANUAL_CONFIGS_KEY).includes('车端A'))
+
+  saved = deleteNamedConfig(storage, '车端A')
+  assert.deepEqual(saved, {})
+  assert.deepEqual(readSavedConfigs(storage), {})
+  assert.deepEqual(readSavedConfigs(null), {})
 })
 
 test('resultProjectLabel 把 manual 显示为手动配置', () => {

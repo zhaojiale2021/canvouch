@@ -135,6 +135,10 @@ DBC file(s) + a trace (plus an optional DataID file), then fill in the config
 options (algorithm, range, DataID layout, filters) on the page. A project's
 bundled sample traces are one click away — no download-then-upload detour.
 The browser only sends project ids or uploaded files; paths stay server-side.
+Manual mode has an advanced JSON panel for every non-path config key
+(`crc.custom` / `overrides` / `profiles` / `range_overrides` / `skip`, `rc`
+thresholds, …), named configurations saved in the browser's localStorage, and a
+run-history view that compares two finished runs (`GET /api/runs`).
 Set `CANVOUCH_API_TOKEN` to require `X-API-Token` (or `Authorization: Bearer`)
 on every `/api/*` call; the value is entered in the UI's version dialog and kept
 in the browser's localStorage. Upload caps: 200 MB per file and 400 MB per

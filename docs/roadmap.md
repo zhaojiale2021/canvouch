@@ -15,10 +15,10 @@ it, and compare runs over time.
 | Input | DBC (single/list/merge, per-channel selection), BLF/ASC/MF4/MDF4/TRC/CSV/LOG/SQLite traces (MDF3 rejected with a clear error), DataID `.xlsx`/`.xls`/JSON | High |
 | Signal discovery | Prefix/suffix regexes, bus markers, indexed instances, block-counter exclusion, custom YAML | High |
 | Algorithms | E2E P1/1A (BOTH/ALT/LOW/NIBBLE)/P2/P4/P5/P6/P7/P8/P11 (BOTH/NIBBLE)/P22, CRC8/16/32/64 presets, SUM8, SUM8/XOR-FF, XOR8/SEED, custom params, DBC-comment classification, per-message overrides/profiles | High |
-| Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes | High |
-| Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), self-contained HTML with byte highlighting, RC trend charts, split reports (all parts announced) | High |
-| Web | Project mode, manual upload, sample traces, async jobs, cancel, token gate, upload caps, version panel | Medium |
-| Engineering | 714 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release | High |
+| Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes, dropped-frame tolerance (`rc.max_gap`), timeout/cycle resync | High |
+| Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), JUnit XML / SARIF / baseline, self-contained HTML with byte highlighting, per-channel coverage, RC trend charts, split reports (all parts announced) | High |
+| Web | Project mode, manual upload with advanced JSON config and saved presets, sample traces, async jobs, cancel, token gate, upload caps, coverage table, run history + compare, version panel | High |
+| Engineering | 744 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release | High |
 
 Known weak spots (from the 2026-11-20 review) are listed in
 [Open issues](#open-issues-not-fixed-in-this-pass) below.
@@ -50,9 +50,9 @@ All items below are shipped; regression tests cover each behaviour.
 | ✅ **Report split notice** | Split parts (`_p2.html`…) were silent | CLI prints every written part |
 | ✅ **Docs drift** | Pylint version, CI matrix, JSON output and validation wording were stale | README/zh/CONTRIBUTING updated to match `requirements.txt` and `ci.yml` |
 
-## Now — v0.4 (next 1–2 quarters): onboarding and CI
+## Shipped — v0.4 (2026-12-08): onboarding, CI and coverage
 
-### N1. `canvouch discover` — infer the protection configuration
+### N1. ✅ `canvouch discover` — infer the protection configuration
 
 The highest-value feature for new users. Given a DBC and a trace, try every
 preset, range mode, byte order and DataID layout the DBC enables, then rank the
@@ -65,7 +65,7 @@ candidates by pass rate and coverage.
 - Acceptance: on the bundled example it recovers the shipped config; on a
   mixed P01/P05/SUM8 bus it identifies each message's algorithm.
 
-### N2. CI integration
+### N2. ✅ CI integration
 
 - `--junit-xml` output (Jenkins/GitLab/Azure).
 - SARIF output (GitHub code scanning annotations).
@@ -75,7 +75,7 @@ candidates by pass rate and coverage.
 - Acceptance: a sample workflow in `examples/` fails a PR for one new CRC
   failure and passes after the fix.
 
-### N3. RC semantics for real capture conditions
+### N3. ✅ RC semantics for real capture conditions
 
 - Configurable gap tolerance: `rc.max_gap` (default 1) so a logged/dropped
   frame is `SKIP` but not a failure.
@@ -85,7 +85,7 @@ candidates by pass rate and coverage.
 - Acceptance: dropped-frame and late-join traces produce no false failures;
   genuine stuck counters still fail.
 
-### N4. Make coverage visible
+### N4. ✅ Make coverage visible
 
 - Per-channel coverage diagnostics in report and web result: matched frames /
   protected frames / unverified IDs.
@@ -94,7 +94,7 @@ candidates by pass rate and coverage.
 - Acceptance: a trace whose second channel starts after the sampling window is
   either verified or reported as unverified — never silently clean.
 
-### N5. Web manual mode: advanced config
+### N5. ✅ Web manual mode: advanced config
 
 - Advanced JSON panel for `crc.custom`, `crc.overrides`, `crc.profiles`,
   `crc.range_overrides`, `crc.skip`.
@@ -145,6 +145,7 @@ ranked roughly by value to the current verifier workflow.
 | Comment classification | ✅ | width diagnostics | | |
 | E2E status model (Ok/OkSomeLost/Repeated/WrongSequence/DataIdError/DataLengthError) | ✅ | | | |
 | Algorithm discovery (`canvouch infer`, experimental) | ✅ | | | |
+| DBC-aware config recovery (`canvouch discover`) | | | ✅ | |
 | Advanced infer (DataIDList, ID→DataID rules, GF(2) ranking) | ✅ | | | |
 | Protect / recalc trace (`canvouch protect`, `canvouch recalc`) | ✅ | | | |
 | Web E2E lab (PDU grid, protect/verify, CRC steps) | ✅ | | | |
@@ -152,11 +153,11 @@ ranked roughly by value to the current verifier workflow.
 | Config validation | | ✅ | | |
 | CLI result aggregation | | ✅ | | |
 | RC gap tolerance / resync | | | ✅ | |
-| Coverage diagnostics | partial | | ◻ | |
+| Coverage diagnostics | partial | | ✅ | |
 | JSON output | ✅ | docs | | |
-| JUnit / SARIF / baseline | | | ◻ | |
-| Web manual advanced config | | | ◻ | |
-| Run history / compare | | | ◻ | |
+| JUnit / SARIF / baseline | | | ✅ | |
+| Web manual advanced config | | | ✅ | |
+| Run history / compare | | | ✅ | |
 | ARXML import | | | | ◻ |
 | Batch dashboard | | | | ◻ |
 | Portable Windows package | | | | ◻ |
@@ -166,16 +167,11 @@ Legend: ✅ shipped · ◻ planned · blank = not scheduled.
 
 ## Open issues (not fixed in this pass)
 
-1. **Web manual mode cannot express custom/advanced CRC config (Medium).**
-   The API already accepts the full `crc` section (`custom`, `overrides`,
-   `profiles`, `range_overrides`, `skip`), but the page exposes no editor for
-   it. Tracked as N5 below.
-
-The 2026-12-08 pass fixed the other items from the 2026-11-20 review: the
+No items remain from the 2026-11-20 review. The 2026-12-08 pass fixed the
 chunked-upload pre-check, unbounded run payloads, lossy DataID collisions,
 sum-range widening, unsupported-profile fallthrough, example availability for
 pip installs, PR dependency review, the POSIX hook installer and the generated
-config preset.
+config preset; N5 closed the last item (web manual advanced config).
 
 ## Non-goals
 
