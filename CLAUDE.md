@@ -121,7 +121,10 @@ consumes `verify/` models only.
 - **`crc_checker/report/`** — self-contained HTML report with CRC/RC byte
   highlighting and per-signal RC trend charts. `trends.py` also owns the
   sample-based accounting helpers; `summary.py` provides the default CLI
-  signal/frame aggregation. Reports above `REPORT_FULL_MAX_SECTIONS`
+  signal/frame aggregation. `serializer.py` emits the JSON/web result, including
+  per-channel coverage (frames, protected/matched IDs, unverified IDs and
+  warnings); the same coverage table is rendered in HTML and the web result.
+  `ci.py` builds JUnit XML / SARIF and the baseline diff. Reports above `REPORT_FULL_MAX_SECTIONS`
   (default 30 000, configurable via `output.max_report_sections`) downgrade to a
   failures-only view and say so in the report; aggregates always count
   frames/samples, never folded verdicts.

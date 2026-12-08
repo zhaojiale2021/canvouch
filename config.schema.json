@@ -27,6 +27,16 @@
       "default": false,
       "description": "Merge every DBC into one protection map instead of selecting one per trace channel."
     },
+    "dbc_channels": {
+      "type": "object",
+      "description": "Explicit channel → DBC file mapping (e.g. {\"0\": \"vehicle.dbc\", \"1\": \"radar.dbc\"}). Skips automatic per-channel DBC selection; channels without an entry remain unverified.",
+      "propertyNames": {
+        "pattern": "^[0-9]+$"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "traces": {
       "oneOf": [
         {

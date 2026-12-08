@@ -20,6 +20,24 @@ from crc_checker.report.summary import summarize_by_frame, summarize_by_signal
 from crc_checker.report.trends import check_sample_stats, format_rate
 
 
+def _coverage_warning(report, warning: dict) -> str:
+    """English one-liner for a channel-coverage warning (CLI output)."""
+    channel = warning.get("channel")
+    dbc = report.channel_dbc.get(channel, "")
+    suffix = f" (DBC: {dbc})" if dbc else ""
+    code = warning.get("code")
+    if code == "low_match":
+        return (f"WARNING: CH{channel}: only {warning['matched']}/"
+                f"{warning['protected']} protected CAN IDs matched{suffix}")
+    if code == "no_protection":
+        return (f"WARNING: CH{channel}: {warning['frames']} frame(s) but no "
+                f"protection signals{suffix}")
+    if code == "no_frames":
+        return (f"WARNING: CH{channel}: DBC defines {warning['protected']} "
+                f"protected ID(s) but no frames were captured{suffix}")
+    return ""
+
+
 def _print_summary(report):
     """Print the sample-based summary and any run caveats."""
     passed, total = check_sample_stats(report)
@@ -28,6 +46,9 @@ def _print_summary(report):
     click.echo(f"SUMMARY: {report.total_frames} frames, "
                f"{passed} passed, {total - passed} failed "
                f"({format_rate(passed, total)} pass rate)")
+    for warning in report.coverage_warnings:
+        click.echo(click.style(_coverage_warning(report, warning),
+                               fg="yellow", bold=True))
     if report.frames_truncated:
         click.echo(click.style(
             f"WARNING: stopped at the frame cap ({report.frame_limit} frames); "

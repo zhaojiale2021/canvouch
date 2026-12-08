@@ -83,6 +83,7 @@ class RunConfig:
     dbc: str = ""                               # Path to DBC file or directory (required)
     dbcs: list[str] = field(default_factory=list)  # Explicit list of DBC paths (files or dirs)
     dbc_merge: bool = False                     # Merge all DBCs into one map (vs per-channel)
+    dbc_channels: dict[int, str] = field(default_factory=dict)  # channel → DBC path
     traces: list[str] = field(default_factory=list)  # Trace file paths (required)
     crc_preset: str = ""                        # Preset name, e.g. "CRC8/AUTOSAR"
     crc_custom: dict | None = None              # Custom CRC params dict
@@ -143,6 +144,8 @@ class RunConfig:
 
         self.dbc = _resolve(self.dbc) if self.dbc else self.dbc
         self.dbcs = [_resolve(p) for p in self.dbcs]
+        self.dbc_channels = {channel: _resolve(path)
+                             for channel, path in self.dbc_channels.items()}
         self.traces = [_resolve(t) for t in self.traces]
         if self.dataid_xlsx:
             self.dataid_xlsx = _resolve(self.dataid_xlsx)
@@ -165,6 +168,10 @@ class RunConfig:
         if self.dbc:
             paths.append(self.dbc)
         paths.extend(self.dbcs)
+        paths.extend(self.dbc_channels.values())
+        # A DBC may be listed both globally and for one channel; parsing it
+        # twice would produce duplicate protection maps.
+        paths = list(dict.fromkeys(paths))
         # pylint: disable=protected-access
         return DBCParser._collect_dbc_files(paths) if paths else []
 
@@ -498,8 +505,8 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 _TOP_LEVEL_KEYS = {
-    "dbc", "dbcs", "dbc_merge", "traces", "crc", "range", "dataid",
-    "filter", "signals", "output", "rc",
+    "dbc", "dbcs", "dbc_merge", "dbc_channels", "traces", "crc", "range",
+    "dataid", "filter", "signals", "output", "rc",
 }
 _SECTION_KEYS = {
     "crc": {
@@ -619,6 +626,21 @@ def load_config(config_path: str) -> RunConfig:
     if not isinstance(raw_merge, bool):
         raise ValueError("dbc_merge must be true or false")
     cfg.dbc_merge = raw_merge
+    raw_channels = data.get("dbc_channels") or {}
+    if not isinstance(raw_channels, dict):
+        raise ValueError("dbc_channels must be an object mapping channel → DBC path")
+    for channel_key, dbc_path in raw_channels.items():
+        try:
+            channel = int(str(channel_key), 0)
+        except ValueError as exc:
+            raise ValueError(
+                f"dbc_channels key {channel_key!r} is not an integer channel") from exc
+        if channel < 0:
+            raise ValueError(f"dbc_channels[{channel_key!r}] must be >= 0")
+        if not isinstance(dbc_path, str) or not dbc_path.strip():
+            raise ValueError(
+                f"dbc_channels[{channel_key!r}] must be a non-empty DBC path")
+        cfg.dbc_channels[channel] = dbc_path
 
     traces_raw = data.get("traces", [])
     if isinstance(traces_raw, str):
@@ -630,8 +652,8 @@ def load_config(config_path: str) -> RunConfig:
     if any(not item.strip() for item in cfg.traces):
         raise ValueError("traces entries must be non-empty paths")
 
-    if not cfg.dbc and not cfg.dbcs:
-        raise ValueError("Config must specify 'dbc' or 'dbcs' path.")
+    if not cfg.dbc and not cfg.dbcs and not cfg.dbc_channels:
+        raise ValueError("Config must specify 'dbc', 'dbcs' or 'dbc_channels'.")
     if not cfg.traces:
         raise ValueError("Config must specify at least one 'traces' entry.")
 

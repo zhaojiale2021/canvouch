@@ -7,6 +7,8 @@ CONFIG_SCHEMA_DOC = """
   "traces": ["trace1.blf", "trace2.asc"],
   // "dbc_merge": true,                  // merge all DBCs into one map instead of
   //                                     // selecting a DBC per trace channel
+  // "dbc_channels": {"0": "vehicle.dbc", "1": "radar.dbc"},  // explicit
+  //                                     // channel → DBC mapping (skips auto-selection)
 
   // === CRC Algorithm (optional — RC-only if omitted) ===
   "crc": {

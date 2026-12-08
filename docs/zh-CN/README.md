@@ -215,6 +215,7 @@ rolling_counter:
 | --- | --- | --- |
 | 顶层 | `dbc` / `dbcs` | 单个 DBC 路径，或文件/目录列表 |
 | | `dbc_merge` | 合并多个 DBC 为一个映射，而不是按通道选择 |
+| | `dbc_channels` | 显式 channel → DBC 映射（如 `{"0": "vehicle.dbc", "1": "radar.dbc"}`）；未映射通道保持未校验，并在覆盖率里明确标出 |
 | `crc` | `preset` | 预设名；`custom` 表示内联参数 |
 | | `byte_swap` | 比较前交换 CRC 字节（Profile 5） |
 | | `auto_classify` | 按 DBC 注释逐报文选择算法 |

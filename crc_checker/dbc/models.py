@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from pathlib import Path
+
 from crc_checker.core.models import CRCParams, CRCRange, VALID_RANGE_MODES
 from crc_checker.dbc.profile_support import (
     apply_profile_layout as _apply_profile_layout,
@@ -195,6 +197,15 @@ class DBCProtectionMap(ProtectionMapOps):
     def all_frame_ids(self) -> list[int]:
         """Get all CAN IDs that have protection signals."""
         return list(self.messages.keys())
+
+    def channel_frame_ids(self) -> dict[int | None, set[int]]:
+        """Protected CAN IDs keyed by channel (``None`` = applies everywhere)."""
+        return {None: set(self.messages)}
+
+    def channel_dbc_names(self) -> dict[int | None, str]:
+        """DBC display names keyed by channel (``None`` = applies everywhere)."""
+        name = Path(self.dbc_paths[0]).name if self.dbc_paths else ""
+        return {None: name}
 
     def _apply_crc_params(self, params: CRCParams):
         """Apply the same CRC params to all protection groups."""
@@ -919,6 +930,25 @@ class ChannelProtectionMap(ProtectionMapOps):
         if self._fallback is not None and id(self._fallback) not in seen:
             entries.append((None, self._fallback))
         return entries
+
+    def channel_frame_ids(self) -> dict[int | None, set[int]]:
+        """Protected CAN IDs per explicit channel plus the ``None`` fallback."""
+        result: dict[int | None, set[int]] = {
+            channel: set(pm.messages)
+            for channel, pm in self._channel_maps.items()}
+        if self._fallback is not None:
+            result[None] = set(self._fallback.messages)
+        return result
+
+    def channel_dbc_names(self) -> dict[int | None, str]:
+        """DBC display names per explicit channel plus the ``None`` fallback."""
+        def _name(pm: DBCProtectionMap) -> str:
+            return Path(pm.dbc_paths[0]).name if pm.dbc_paths else ""
+        result: dict[int | None, str] = {
+            channel: _name(pm) for channel, pm in self._channel_maps.items()}
+        if self._fallback is not None:
+            result[None] = _name(self._fallback)
+        return result
 
     def get_protections(self, frame_id: int, channel: int = 0) -> list[MessageProtection]:
         """Get protection groups for a frame, using channel-specific DBC."""

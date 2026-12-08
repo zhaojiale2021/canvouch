@@ -74,6 +74,54 @@
       title="仅校验 Rolling Counter：本次运行没有执行 CRC 校验。"
     />
 
+    <el-card
+      v-if="coverage && coverage.channels && coverage.channels.length"
+      class="coverage-card"
+      shadow="never"
+    >
+      <template #header>
+        <span>通道覆盖率</span>
+      </template>
+      <div class="coverage-table-wrap">
+        <table class="coverage-table">
+          <thead>
+            <tr>
+              <th>通道</th>
+              <th>DBC</th>
+              <th>帧数</th>
+              <th>已校验帧</th>
+              <th>受保护 ID</th>
+              <th>匹配 ID</th>
+              <th>匹配率</th>
+              <th>未校验 ID</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in coverage.channels" :key="row.channel">
+              <td>CH{{ row.channel }}</td>
+              <td>{{ row.dbc || '-' }}</td>
+              <td>{{ row.frames }}</td>
+              <td>{{ row.verified_frames }}</td>
+              <td>{{ row.protected_ids }}</td>
+              <td>{{ row.matched_ids }}</td>
+              <td>{{ formatCoverageRatio(row) }}</td>
+              <td>
+                {{ row.unverified_id_count
+                }}<template v-if="row.unverified_ids.length">
+                  : {{ row.unverified_ids.join(', ') }}</template
+                >
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="coverage.warnings.length" class="coverage-warnings">
+        <div v-for="(warning, index) in coverage.warnings" :key="index">
+          ⚠ {{ coverageWarning(warning) }}
+        </div>
+      </div>
+    </el-card>
+
     <div class="toolbar">
       <el-button
         type="primary"
@@ -384,6 +432,26 @@ const onlyFailingFrames = ref(false)
 const chartsVisible = ref(false)
 
 const report = computed(() => props.result?.reports?.[0] || null)
+// 后端按通道统计覆盖率:哪些 ID 受保护、实际匹配多少、哪些帧未校验
+const coverage = computed(() => report.value?.coverage || null)
+
+function formatCoverageRatio(row) {
+  if (row.match_ratio === null || row.match_ratio === undefined) return '-'
+  return `${Math.round(row.match_ratio * 100)}%`
+}
+
+function coverageWarning(warning) {
+  if (warning.code === 'low_match') {
+    return `CH${warning.channel} 仅匹配 ${warning.matched}/${warning.protected} 个受保护 CAN ID`
+  }
+  if (warning.code === 'no_protection') {
+    return `CH${warning.channel} 有 ${warning.frames} 帧但没有受保护信号`
+  }
+  if (warning.code === 'no_frames') {
+    return `CH${warning.channel} 的 DBC 定义了 ${warning.protected} 个受保护 ID,但 trace 中没有该通道的帧`
+  }
+  return ''
+}
 // HTML 报告的降级/截断提示(超帧段上限时后端自动只写失败帧,并在报告顶部写明)
 const reportNote = computed(() => props.result?.report_note || '')
 const setup = computed(() => props.result?.setup || { dbc_names: [] })
@@ -465,6 +533,32 @@ async function openReport() {
 </script>
 
 <style scoped>
+.coverage-card {
+  margin-bottom: 16px;
+}
+.coverage-table-wrap {
+  overflow-x: auto;
+}
+.coverage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.coverage-table th,
+.coverage-table td {
+  text-align: left;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  overflow-wrap: anywhere;
+}
+.coverage-warnings {
+  margin-top: 10px;
+  color: var(--el-color-warning);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .cards {
   display: flex;
   flex-wrap: wrap;

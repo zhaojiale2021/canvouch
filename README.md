@@ -253,6 +253,7 @@ main sections:
 | --- | --- | --- |
 | top level | `dbc` / `dbcs` | One DBC path, or a list of files/directories |
 | | `dbc_merge` | Merge several DBCs into one map instead of selecting per trace channel |
+| | `dbc_channels` | Explicit channel → DBC map (e.g. `{"0": "vehicle.dbc", "1": "radar.dbc"}`); unmapped channels stay unverified and are reported by coverage |
 | `crc` | `preset` | Preset name, or `custom` for inline parameters |
 | | `byte_swap` | Swap computed CRC bytes (Profile 5) |
 | | `auto_classify` | Pick the algorithm per message from DBC comments |

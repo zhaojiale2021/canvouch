@@ -96,6 +96,11 @@ class VerifyEngine:
 
             frame_count += 1
             report.total_frames = frame_count
+            channel = frame.channel
+            report.channel_frames[channel] = (
+                report.channel_frames.get(channel, 0) + 1)
+            report.channel_observed_ids.setdefault(
+                channel, set()).add(frame.arbitration_id)
 
             # Find protection groups for this frame (channel-aware)
             protections = self.protection_map.get_protections(
@@ -108,11 +113,16 @@ class VerifyEngine:
             if protections:
                 protections = filter_by_mux(protections, frame.data)
             if not protections:
+                report.channel_unverified_ids.setdefault(
+                    channel, set()).add(frame.arbitration_id)
                 if progress_callback:
                     progress_callback(frame_count, None)
                 if cancellation_token is not None:
                     cancellation_token.raise_if_cancelled(frame_count)
                 continue
+
+            report.channel_verified_frames[channel] = (
+                report.channel_verified_frames.get(channel, 0) + 1)
 
             # Store frame data for hex-dump display (include channel). Only
             # frames with protection groups can appear in the report, so
@@ -177,6 +187,7 @@ class VerifyEngine:
 
         # Collect the RC value series (every frame) for the HTML trend charts
         self._collect_rc_series(report)
+        self._collect_coverage(report)
 
         return report
 
@@ -193,6 +204,49 @@ class VerifyEngine:
                 for key, points in algo.get_series().items():
                     report.rc_series.setdefault(key, []).extend(points)
                 report.rc_series_meta.update(algo.get_series_meta())
+
+    def _collect_coverage(self, report: VerifyReport) -> None:
+        """Summarise which IDs/feeds were actually verified per channel.
+
+        A trace whose second channel starts after the DBC-sampling window can
+        otherwise look clean while nothing on that channel was checked. The
+        per-channel ratios and ``coverage_warnings`` make that explicit.
+        """
+        id_map = self.protection_map.channel_frame_ids()
+        names = self.protection_map.channel_dbc_names()
+        fallback_ids = id_map.get(None)
+        for channel in sorted(report.channel_frames):
+            protected = id_map.get(channel, fallback_ids)
+            protected = protected if protected is not None else set()
+            observed = report.channel_observed_ids.get(channel, set())
+            unverified = report.channel_unverified_ids.get(channel, set())
+            matched = protected & (observed - unverified)
+            report.channel_protected_ids[channel] = len(protected)
+            report.channel_matched_ids[channel] = len(matched)
+            report.channel_dbc[channel] = names.get(
+                channel, names.get(None, ""))
+            frames = report.channel_frames[channel]
+            if protected and len(matched) / len(protected) < 0.5:
+                report.coverage_warnings.append({
+                    "channel": channel, "code": "low_match",
+                    "matched": len(matched), "protected": len(protected)})
+            if not protected and frames:
+                report.coverage_warnings.append({
+                    "channel": channel, "code": "no_protection",
+                    "frames": frames})
+        # Channels that have a DBC but no frames in this trace: reported, not
+        # silently omitted (the road-map's late-starting second channel).
+        for channel in sorted(key for key in id_map if key is not None):
+            if channel in report.channel_frames:
+                continue
+            protected = id_map[channel]
+            report.channel_protected_ids[channel] = len(protected)
+            report.channel_matched_ids[channel] = 0
+            report.channel_dbc[channel] = names.get(channel, "")
+            if protected:
+                report.coverage_warnings.append({
+                    "channel": channel, "code": "no_frames",
+                    "protected": len(protected)})
 
     def reset(self):
         """Reset all stateful algorithms (e.g., RC state)."""

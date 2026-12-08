@@ -29,6 +29,15 @@ CSS = """
   .info-bar { background: #16213e; border-radius: 8px; padding: 10px 20px;
               margin-bottom: 16px; font-size: 12px; color: #8899aa; }
   .summary-cards { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
+  .coverage { background: #16213e; border-radius: 8px; padding: 14px 18px;
+              margin-bottom: 20px; }
+  .coverage h2 { font-size: 15px; margin: 0 0 10px; }
+  .coverage table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  .coverage th, .coverage td { text-align: left; padding: 5px 8px;
+                               border-bottom: 1px solid rgba(255,255,255,0.08);
+                               overflow-wrap: anywhere; }
+  .coverage-warnings { margin-top: 10px; color: #f1c40f; font-size: 12px;
+                       display: flex; flex-direction: column; gap: 4px; }
   .card { background: #16213e; border-radius: 8px; padding: 12px 20px;
           min-width: 130px; text-align: center; }
   .card .label { font-size: 11px; color: #8899aa; text-transform: uppercase;
@@ -491,11 +500,65 @@ def _split_nav(page_no: int, total: int, file_path: str) -> str:
 
 
 # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
+def _coverage_html(report: VerifyReport) -> str:
+    """Per-channel coverage table (empty when the report has no frames)."""
+    if not report.channel_frames:
+        return ""
+    rows = []
+    for channel in sorted(report.channel_frames):
+        protected = report.channel_protected_ids.get(channel, 0)
+        matched = report.channel_matched_ids.get(channel, 0)
+        ratio = f"{matched / protected:.0%}" if protected else "-"
+        unverified = sorted(report.channel_unverified_ids.get(channel, set()))
+        ids = ", ".join(f"0x{frame_id:03X}" for frame_id in unverified[:12])
+        if len(unverified) > 12:
+            ids += " …"
+        rows.append(
+            "<tr>"
+            f"<td>CH{channel}</td>"
+            f"<td>{escape(report.channel_dbc.get(channel, ''))}</td>"
+            f"<td>{report.channel_frames[channel]}</td>"
+            f"<td>{report.channel_verified_frames.get(channel, 0)}</td>"
+            f"<td>{protected}</td><td>{matched}</td><td>{ratio}</td>"
+            f"<td>{len(unverified)}{(': ' + escape(ids)) if ids else ''}</td>"
+            "</tr>")
+    warnings = []
+    for warning in report.coverage_warnings:
+        channel = warning.get("channel")
+        code = warning.get("code")
+        dbc = report.channel_dbc.get(channel, "")
+        suffix = f"(DBC: {escape(dbc)})" if dbc else ""
+        if code == "low_match":
+            text = (f"CH{channel} 仅匹配 {warning['matched']}/"
+                    f"{warning['protected']} 个受保护 CAN ID {suffix}")
+        elif code == "no_protection":
+            text = f"CH{channel} 有 {warning['frames']} 帧但没有受保护信号 {suffix}"
+        elif code == "no_frames":
+            text = (f"CH{channel} 的 DBC 定义了 {warning['protected']} 个受保护 ID,"
+                    f"但 trace 中没有该通道的帧 {suffix}")
+        else:
+            continue
+        warnings.append(f"<div>⚠ {text}</div>")
+    warning_html = (f'<div class="coverage-warnings">{"".join(warnings)}</div>'
+                    if warnings else "")
+    return f"""
+<div class="coverage">
+  <h2>通道覆盖率</h2>
+  <table>
+    <thead><tr><th>通道</th><th>DBC</th><th>帧数</th><th>已校验帧</th>
+      <th>受保护 ID</th><th>匹配 ID</th><th>匹配率</th><th>未校验 ID</th></tr></thead>
+    <tbody>{''.join(rows)}</tbody>
+  </table>
+  {warning_html}
+</div>"""
+
+
 def _page_html(report: VerifyReport, sections: list[str], stats: dict,
                channels: set[int], dbc_display: str, charts_html: str,
                ch_buttons: str, nav: str, note: str = "") -> str:
     """One report page: shared chrome (summary/filter/JS) + its slice of frames."""
     note_html = (f'<div class="report-note">{escape(note)}</div>' if note else "")
+    coverage_html = _coverage_html(report)
     if stats['check_fail']:
         banner_class, banner_label = "fail", "检测到失败"
         # Count the failures, not the passes: "检测到失败 221910/222782 项
@@ -548,6 +611,7 @@ def _page_html(report: VerifyReport, sections: list[str], stats: dict,
   <div class="card{' fail' if stats['rc_fail'] else ' pass'}"><div class="label">RC 通过率</div>
     <div class="value">{stats['rc_rate']}</div></div>
 </div>
+{coverage_html}
 
 {charts_html}
 {nav}

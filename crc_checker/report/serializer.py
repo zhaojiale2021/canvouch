@@ -5,6 +5,29 @@ from __future__ import annotations
 from crc_checker.report.trends import check_sample_stats, crc_sample_stats, rc_sample_stats
 
 
+def _coverage_dict(report) -> dict:
+    """Per-channel verification coverage for the JSON/web result."""
+    channels = []
+    for channel in sorted(report.channel_frames):
+        protected = report.channel_protected_ids.get(channel, 0)
+        matched = report.channel_matched_ids.get(channel, 0)
+        unverified = sorted(report.channel_unverified_ids.get(channel, set()))
+        channels.append({
+            "channel": channel,
+            "dbc": report.channel_dbc.get(channel, ""),
+            "frames": report.channel_frames[channel],
+            "verified_frames": report.channel_verified_frames.get(channel, 0),
+            "observed_ids": len(report.channel_observed_ids.get(channel, set())),
+            "protected_ids": protected,
+            "matched_ids": matched,
+            "match_ratio": (matched / protected) if protected else None,
+            "unverified_id_count": len(unverified),
+            "unverified_ids": [f"0x{frame_id:03X}" for frame_id in unverified[:50]],
+        })
+    return {"channels": channels,
+            "warnings": list(report.coverage_warnings)}
+
+
 def report_to_dict(report, only_failures: bool = False) -> dict:
     """Convert one report to a JSON-compatible dictionary.
 
@@ -86,6 +109,7 @@ def report_to_dict(report, only_failures: bool = False) -> dict:
         "summary": summary,
         "verdicts": verdicts,
         "rolling_counter_series": rc_series,
+        "coverage": _coverage_dict(report),
     }
 
 

@@ -168,7 +168,9 @@ class TestValidateConfig:
     def test_multiple_dbcs_without_merge_warns(self, tmp_path):
         """Per-channel selection is called out for multi-DBC configs."""
         dbc = str(EXAMPLE / "dbc" / "network.dbc")
-        config = _example_config(tmp_path, dbc="", dbcs=[dbc, dbc])
+        second = tmp_path / "network_second.dbc"
+        second.write_bytes((EXAMPLE / "dbc" / "network.dbc").read_bytes())
+        config = _example_config(tmp_path, dbc="", dbcs=[dbc, str(second)])
         result = _run("validate-config", config)
         assert result.exit_code == 0, result.output
         assert "multiple DBCs without dbc_merge" in result.output
@@ -255,8 +257,10 @@ class TestExplain:
     def test_multiple_dbcs_need_a_trace_sample(self, tmp_path):
         """The missing trace path is surfaced, not a generic DBC error."""
         dbc = str(EXAMPLE / "dbc" / "network.dbc")
+        second = tmp_path / "network_second.dbc"
+        second.write_bytes((EXAMPLE / "dbc" / "network.dbc").read_bytes())
         config = _example_config(
-            tmp_path, dbc="", dbcs=[dbc, dbc],
+            tmp_path, dbc="", dbcs=[dbc, str(second)],
             traces=[str(tmp_path / "missing.blf")])
         result = _run("explain", "-c", config)
         assert result.exit_code != 0

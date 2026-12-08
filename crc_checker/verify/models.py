@@ -65,6 +65,18 @@ class VerifyReport:  # pylint: disable=too-many-instance-attributes
     rc_series: dict = field(default_factory=dict)
     # (frame_id, channel, signal_name) -> {"length": bit length, "max_valid": wrap limit}
     rc_series_meta: dict = field(default_factory=dict)
+    # Coverage accounting: frames per channel, frames that reached a
+    # protection group, observed/protected/matched CAN IDs and the IDs that
+    # were left unverified. Serialised by report_to_dict and shown in the
+    # HTML/web result; ``coverage_warnings`` calls out a silently clean channel.
+    channel_frames: dict = field(default_factory=dict)
+    channel_verified_frames: dict = field(default_factory=dict)
+    channel_observed_ids: dict = field(default_factory=dict)
+    channel_unverified_ids: dict = field(default_factory=dict)
+    channel_protected_ids: dict = field(default_factory=dict)
+    channel_matched_ids: dict = field(default_factory=dict)
+    channel_dbc: dict = field(default_factory=dict)
+    coverage_warnings: list = field(default_factory=list)
 
     def add_frame_data(self, timestamp: float, frame_id: int, data: bytes,  # pylint: disable=too-many-arguments,too-many-positional-arguments
                        channel: int = 0, frame_index: int = 0):

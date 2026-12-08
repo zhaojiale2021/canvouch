@@ -172,7 +172,7 @@ def _sample_channels(trace_samples) -> dict[int, set[int]]:
     return ch_ids
 
 
-def _select_dbcs(
+def _select_dbcs(  # pylint: disable=too-many-locals,too-many-branches
     cfg: RunConfig, dbc_maps: list[DBCProtectionMap],
     trace_samples: str | list[str] | None, notes: list[str],
 ) -> tuple[DBCProtectionMap | ChannelProtectionMap, dict[int, DBCProtectionMap]]:
@@ -181,6 +181,23 @@ def _select_dbcs(
     Returns the map together with the per-channel DBC split (empty for the
     single/merged cases, which have no channel dimension).
     """
+    if cfg.dbc_channels:
+        by_path = {str(Path(path).resolve()): pm
+                   for pm in dbc_maps for path in pm.dbc_paths}
+        channel_map = ChannelProtectionMap()
+        ch_dbc: dict[int, DBCProtectionMap] = {}
+        for channel, path in sorted(cfg.dbc_channels.items()):
+            pm = by_path.get(str(Path(path).resolve()))
+            if pm is None:
+                raise RunnerError(
+                    f"dbc_channels[{channel}] DBC was not loaded: {path}")
+            channel_map.set_channel(channel, pm)
+            ch_dbc[channel] = pm
+        notes.append("Explicit channel mapping: " + ", ".join(
+            f"CH{channel} -> {Path(pm.dbc_paths[0]).name}"
+            for channel, pm in sorted(ch_dbc.items())))
+        return channel_map, ch_dbc
+
     if len(dbc_maps) == 1:
         notes.append(f"Using DBC: {Path(dbc_maps[0].dbc_paths[0]).name}")
         return dbc_maps[0], {}
