@@ -186,9 +186,11 @@ class RollingCounterVerifier(ProtectionAlgorithm):
         prev_ts = self._last_ts.get(key)
         delta_t = (frame.timestamp - prev_ts) if prev_ts is not None else None
         resync = self._resync_reason(protection, key, delta_t)
-        if delta_t is not None and delta_t > 0:
+        if (not resync and delta_t is not None and delta_t > 0):
             # Exponentially weighted message period; only used for the
-            # optional cycle-time-aware resync threshold.
+            # optional cycle-time-aware resync threshold. A gap that already
+            # triggered a resync must not inflate the estimate, otherwise the
+            # next legitimate silence would fall below the threshold.
             period = self._period.get(key)
             self._period[key] = (delta_t if period is None
                                  else 0.8 * period + 0.2 * delta_t)

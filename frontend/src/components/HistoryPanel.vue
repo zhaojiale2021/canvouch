@@ -3,9 +3,7 @@
     <template #header>
       <div class="card-head">
         <span>运行历史</span>
-        <span class="muted"
-          >服务端最近 20 次完成的校验（仅当前进程，重启后清空）</span
-        >
+        <span class="muted">服务端最近完成的校验（内存缓存，重启后清空）</span>
       </div>
     </template>
 

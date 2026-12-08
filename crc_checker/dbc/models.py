@@ -346,8 +346,9 @@ class DBCProtectionMap(ProtectionMapOps):
     def _apply_crc_overrides(self, overrides: dict) -> int:
         """Apply config-driven per-message CRC algorithm overrides.
 
-        Keys may be frame IDs (``"0x287"``, ``287``) or frame names
-        (``"ICM_5"``); values are preset names (see
+        Keys may be frame IDs (``"0x287"``, ``287``), frame names
+        (``"ICM_5"``) or checksum signal names (``"CCU_1_CRC_2"``, most
+        specific first); values are preset names (see
         ``crc_checker.crc.presets.get_preset``). Applied after comment
         auto-classification so explicit overrides always win.
 
@@ -373,7 +374,13 @@ class DBCProtectionMap(ProtectionMapOps):
         applied = 0
         for prot_list in self.messages.values():
             for prot in prot_list:
-                params = by_id.get(prot.frame_id) or by_name.get(prot.frame_name)
+                params = None
+                if prot.checksum_signal:
+                    params = by_name.get(prot.checksum_signal.name)
+                if params is None and prot.frame_name:
+                    params = by_name.get(prot.frame_name)
+                if params is None:
+                    params = by_id.get(prot.frame_id)
                 if params is not None:
                     prot.crc_params = params
                     applied += 1

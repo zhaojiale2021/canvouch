@@ -13,7 +13,13 @@ from jsonschema import Draft202012Validator
 
 from cli.main import cli
 from crc_checker.config import RunConfig, load_config
-from crc_checker.discover import discover_groups, write_discovered_config
+from crc_checker.crc.custom import parse_custom_crc
+from crc_checker.crc.presets import get_preset
+from crc_checker.dbc.models import (
+    DBCProtectionMap, MessageProtection, SignalInfo)
+from crc_checker.discover import (DiscoverCandidate, DiscoveryReport,
+                                  GroupDiscovery, build_discovered_config,
+                                  discover_groups, write_discovered_config)
 from crc_checker.verify.runner import run_config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,7 +62,8 @@ def test_generated_config_reproduces_the_shipped_result(discovered, tmp_path):
     output = tmp_path / "discovered.json"
     write_discovered_config(discovered, str(output), base)
     generated = json.loads(output.read_text(encoding="utf-8"))
-    assert generated["crc"]["overrides"]["MsgGamma"].startswith("SUM8/XOR-FF")
+    assert generated["crc"]["overrides"]["Gamma_Checksum"].startswith(
+        "SUM8/XOR-FF")
     assert generated["crc"]["message_profiles"]["Checksum_Alpha"] == "p01"
     assert generated["dataid"]["json"] == "discovered_dataid.json"
 
@@ -101,3 +108,73 @@ def test_discover_cli_writes_config_and_table(tmp_path):
     assert result.exit_code == 0, result.output
     assert "Discovered 7/7 group(s) confidently." in result.output
     assert json.loads(table.read_text(encoding="utf-8"))["groups"]
+
+
+def _candidate(preset, params, **overrides):
+    values = {"preset": preset, "params": params, "crc_range": None,
+              "dataid": None, "frames": 10, "matched": 10}
+    values.update(overrides)
+    return DiscoverCandidate(**values)
+
+
+def _group(frame_id, checksum, candidate, **overrides):
+    values = {"channel": None, "frame_id": frame_id, "frame_name": "Multi",
+              "checksum_name": checksum, "signal_length": 8,
+              "frames_available": 10, "candidates": [candidate]}
+    values.update(overrides)
+    return GroupDiscovery(**values)
+
+
+def test_generated_config_keeps_two_crc_instances_apart():
+    """Two checksum groups on one frame must get independent presets."""
+    first = _candidate("CRC8/SAE-J1850", get_preset("CRC8/SAE-J1850"))
+    second = _candidate("SUM8", get_preset("SUM8"))
+    report = DiscoveryReport(
+        groups=[_group(0x100, "CRC_A", first),
+                _group(0x100, "CRC_B", second)],
+        dbc_paths=[], trace_paths=[])
+    config = build_discovered_config(report)
+    assert config["crc"]["overrides"] == {
+        "CRC_A": "CRC8/SAE-J1850", "CRC_B": "SUM8"}
+    assert "0x100" not in config["crc"]["overrides"]
+
+
+def test_generated_config_writes_a_custom_algorithm():
+    """A discovered non-preset algorithm goes to crc.custom, not overrides."""
+    params = parse_custom_crc(
+        {"width": 8, "poly": "0x1D", "init": "0x00", "name": "my-crc"})
+    report = DiscoveryReport(
+        groups=[_group(0x100, "CRC_A", _candidate("", params))],
+        dbc_paths=[], trace_paths=[])
+    config = build_discovered_config(report)
+    assert config["crc"]["custom"]["name"] == "my-crc"
+    assert config["crc"]["custom"]["poly"] == "0x1D"
+    assert "overrides" not in config["crc"]
+
+
+def test_conflicting_custom_algorithms_are_skipped():
+    """Two distinct custom parameter sets cannot share crc.custom."""
+    first = parse_custom_crc({"width": 8, "poly": "0x1D", "name": "one"})
+    second = parse_custom_crc({"width": 8, "poly": "0x2F", "name": "two"})
+    report = DiscoveryReport(
+        groups=[_group(0x100, "CRC_A", _candidate("", first)),
+                _group(0x200, "CRC_B", _candidate("", second))],
+        dbc_paths=[], trace_paths=[])
+    config = build_discovered_config(report)
+    assert "custom" not in config["crc"]
+    assert config["crc"]["skip"] == ["CRC_A", "CRC_B"]
+
+
+def test_crc_overrides_match_the_checksum_signal_name():
+    """Overrides can target one CRC instance by its signal name."""
+    protection_map = DBCProtectionMap()
+    protection_map.messages[0x100] = [
+        MessageProtection(frame_id=0x100, frame_name="Multi", dlc=8,
+                          checksum_signal=SignalInfo("CRC_A", 0, 8)),
+        MessageProtection(frame_id=0x100, frame_name="Multi", dlc=8,
+                          checksum_signal=SignalInfo("CRC_B", 8, 8)),
+    ]
+    assert protection_map.apply_crc_overrides({"CRC_A": "SUM8"}) == 1
+    first, second = protection_map.messages[0x100]
+    assert first.crc_params.name.startswith("SUM8")
+    assert second.crc_params is None

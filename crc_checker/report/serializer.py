@@ -5,7 +5,7 @@ from __future__ import annotations
 from crc_checker.report.trends import check_sample_stats, crc_sample_stats, rc_sample_stats
 
 
-def _coverage_dict(report) -> dict:
+def coverage_to_dict(report) -> dict:
     """Per-channel verification coverage for the JSON/web result."""
     channels = []
     for channel in sorted(report.channel_frames):
@@ -109,7 +109,7 @@ def report_to_dict(report, only_failures: bool = False) -> dict:
         "summary": summary,
         "verdicts": verdicts,
         "rolling_counter_series": rc_series,
-        "coverage": _coverage_dict(report),
+        "coverage": coverage_to_dict(report),
     }
 
 

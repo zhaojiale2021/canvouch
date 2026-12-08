@@ -103,6 +103,22 @@ def test_cycle_gap_factor_resyncs_only_after_a_long_gap():
     assert third.is_pass
 
 
+def test_resync_gap_does_not_inflate_the_period_estimate():
+    """A huge outage must not raise the threshold for the next silence."""
+    protection = _protection(rc_cycle_gap_factor=10)
+    verifier = RollingCounterVerifier()
+    assert verifier.verify(_frame(0, 0.0), protection).is_pass
+    assert verifier.verify(_frame(1, 0.1), protection).is_pass
+    assert verifier.verify(_frame(2, 0.2), protection).is_pass
+    first_outage = verifier.verify(_frame(5, 1.7), protection)
+    assert "RESYNC" in first_outage.detail
+    # 1.5s later: still > 10 x 0.1s, so it must resync again. If the outage
+    # above had been folded into the period estimate (~0.44s), it would not.
+    second_outage = verifier.verify(_frame(9, 3.2), protection)
+    assert "RESYNC" in second_outage.detail
+    assert second_outage.is_pass
+
+
 def test_default_config_tolerates_one_missing_frame():
     """The documented default (max_gap=1) is one dropped frame."""
     protection_map = DBCProtectionMap()

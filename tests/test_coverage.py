@@ -14,6 +14,7 @@ from crc_checker.report.html import write_html
 from crc_checker.report.serializer import report_to_dict
 from crc_checker.verify.engine import VerifyEngine
 from crc_checker.verify.runner import _select_dbcs  # pylint: disable=protected-access
+from webapp.service import report_to_dict as web_report_to_dict
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE = ROOT / "examples" / "example"
@@ -71,6 +72,23 @@ def test_single_dbc_reports_coverage_per_channel():
     coverage = report_to_dict(report)["coverage"]
     assert [row["channel"] for row in coverage["channels"]] == [0, 1]
     assert coverage["channels"][0]["unverified_ids"] == ["0x200"]
+
+    # The web result serializer must expose the same coverage block.
+    web_coverage = web_report_to_dict(report)["coverage"]
+    assert web_coverage["channels"][0]["matched_ids"] == 1
+
+
+def test_dlc_skipped_frame_does_not_hide_a_verified_id():
+    """One wrong-length frame must not mark the whole ID unverified."""
+    protection_map = _single_map([0x100])
+    protection_map.messages[0x100][0].dlc = 8
+    mismatched = CanFrame(timestamp=1.0, arbitration_id=0x100, dlc=64,
+                          data=bytes(64), channel=0)
+    report = VerifyEngine(protection_map, algorithms=[]).run(_Reader([
+        _frame(0x100, 0), mismatched, _frame(0x200, 0)]))
+    assert report.channel_matched_ids[0] == 1
+    assert report.channel_unverified_ids[0] == {0x200}
+    assert not report.coverage_warnings
 
 
 def test_low_match_ratio_warns_but_does_not_claim_clean():

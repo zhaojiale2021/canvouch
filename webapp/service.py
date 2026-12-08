@@ -21,6 +21,7 @@ from typing import Callable
 from crc_checker.config import DEFAULT_MAX_FRAMES, RunConfig, load_config
 from crc_checker.report.ci import failing_keys
 from crc_checker.report.html import write_html
+from crc_checker.report.serializer import coverage_to_dict
 from crc_checker.report.trends import (RC_MAX_POINTS, count_rc_episodes,
                                        minmax_decimate, split_trend_points,
                                        crc_sample_stats, rc_sample_stats)
@@ -538,6 +539,8 @@ def report_to_dict(report: VerifyReport) -> dict:
         "frames_truncated": frames_truncated,
         "rc_trends": rc_trends,
         "rc_trends_truncated": rc_trends_total > MAX_RC_TRENDS,
+        # Same per-channel coverage the CLI JSON/HTML report shows.
+        "coverage": coverage_to_dict(report),
         # File names only — the browser never receives server filesystem paths.
         # Normalize separators first: on POSIX ``Path(r"C:\x\y.dbc").name`` is
         # the whole string, so a Windows path would leak through.
@@ -705,7 +708,13 @@ def _outcome_summary(outcome: "RunOutcome") -> dict:
     reports = outcome.payload.get("reports", []) or []
     frames = checks = passed = 0
     for report in reports:
-        summary = report.get("summary") or {}
+        summary = report.get("summary")
+        if summary is None:
+            # Web result shape: flat counters instead of the CLI summary block.
+            frames += report.get("total_frames", 0) or 0
+            checks += report.get("check_total", 0) or 0
+            passed += report.get("check_pass", 0) or 0
+            continue
         frames += summary.get("frames", 0) or 0
         checks += summary.get("checks", 0) or 0
         passed += summary.get("passed", 0) or 0

@@ -34,11 +34,12 @@ signals that now pass are printed as `FIXED`.
 ## Composite GitHub Action
 
 `.github/actions/verify/action.yml` installs CanVouch, runs a config, gates the
-job and uploads the HTML report (plus optional JUnit/SARIF files).
+job and uploads the HTML report (plus optional JUnit/SARIF files). `v0.4.0` is
+the first tag that contains this action; pin to that tag or newer.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: zhaojiale2021/canvouch/.github/actions/verify@v0.3.0
+- uses: zhaojiale2021/canvouch/.github/actions/verify@v0.4.0
   with:
     config: path/to/config.json
     report-path: path/to/report.html   # the config's output.file
@@ -58,7 +59,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v7
-  - uses: zhaojiale2021/canvouch/.github/actions/verify@v0.3.0
+  - uses: zhaojiale2021/canvouch/.github/actions/verify@v0.4.0
     with:
       config: config.json
       sarif: canvouch.sarif

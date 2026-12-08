@@ -72,6 +72,7 @@ class VerifyReport:  # pylint: disable=too-many-instance-attributes
     channel_frames: dict = field(default_factory=dict)
     channel_verified_frames: dict = field(default_factory=dict)
     channel_observed_ids: dict = field(default_factory=dict)
+    channel_verified_ids: dict = field(default_factory=dict)
     channel_unverified_ids: dict = field(default_factory=dict)
     channel_protected_ids: dict = field(default_factory=dict)
     channel_matched_ids: dict = field(default_factory=dict)

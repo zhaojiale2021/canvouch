@@ -77,6 +77,36 @@ def test_compare_reports_new_and_fixed(store):
     assert store.compare("missing", "good") is None
 
 
+def test_web_result_shape_is_summarised_and_compared(tmp_path):
+    """The web payload uses flat counters/failures, not the CLI summary shape."""
+    store = RunStore(tmp_path / "runs")
+    failing = RunOutcome(
+        run_id="web-bad", created_at=time.time(), project_id="manual",
+        trace_name="t.blf",
+        payload={"reports": [{
+            "trace_path": "t.blf", "total_frames": 2, "check_total": 4,
+            "check_pass": 3,
+            "failures": [{"frame_id": 0x100, "channel": 0,
+                          "signal": "CRC_A", "algorithm": "crc"}],
+        }]})
+    clean = RunOutcome(
+        run_id="web-good", created_at=time.time() + 1, project_id="manual",
+        trace_name="t.blf",
+        payload={"reports": [{
+            "trace_path": "t.blf", "total_frames": 2, "check_total": 4,
+            "check_pass": 4, "failures": [],
+        }]})
+    store.add(failing)
+    store.add(clean)
+
+    summary = {row["run_id"]: row for row in store.summaries()}
+    assert summary["web-bad"]["failed"] == 1
+    assert summary["web-good"]["failed"] == 0
+    diff = store.compare("web-good", "web-bad")
+    assert diff is not None
+    assert [row["signal"] for row in diff["new"]] == ["CRC_A"]
+
+
 def test_history_api_lists_and_compares(store):
     """GET /api/runs and the compare endpoint expose the store."""
     client = TestClient(create_app(store=store))

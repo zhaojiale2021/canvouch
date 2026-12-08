@@ -189,11 +189,22 @@ class BaselineDiff:
 
 
 def failing_keys(document: dict) -> set[tuple]:
-    """Stable identities of every failing signal in a JSON run document."""
+    """Stable identities of every failing signal in a JSON run document.
+
+    Accepts both run-document shapes: the CLI serializer's ``verdicts`` list
+    and the web result's ``failures`` rows.
+    """
     keys = set()
     for report in document.get("reports", []):
-        trace = Path(str(report.get("trace", ""))).name
-        for verdict in report.get("verdicts", []):
+        trace = Path(str(report.get("trace")
+                         or report.get("trace_path") or "")).name
+        verdicts = report.get("verdicts")
+        if verdicts is None:
+            for row in report.get("failures", []):
+                keys.add((trace, row.get("frame_id"), row.get("channel"),
+                          row.get("signal"), row.get("algorithm")))
+            continue
+        for verdict in verdicts:
             if verdict.get("passed"):
                 continue
             keys.add((trace, verdict.get("frame_id"), verdict.get("channel"),

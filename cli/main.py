@@ -473,9 +473,13 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
                            only_failures,
                            cfg.max_report_sections,
                            show_all=show_all, group_by=group_by)
-    write_ci_reports(reports, junit_xml, sarif_path)
+    # With --output json and no file, stdout is the JSON document: keep every
+    # CI message on stderr so ``json.loads(stdout)`` stays valid.
+    json_to_stdout = output_fmt == "json" and not (json_file or output_file)
+    write_ci_reports(reports, junit_xml, sarif_path, err=json_to_stdout)
     if baseline_path:
-        fail_on_failure = baseline_diff(reports, baseline_path).has_new
+        fail_on_failure = baseline_diff(
+            reports, baseline_path, err=json_to_stdout).has_new
     _exit_after_reports(reports, fail_on_failure, min_pass_rate,
                         allow_empty, allow_truncated)
 
@@ -601,9 +605,12 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
                                                index=index),
                            cfg.only_failures, cfg.max_report_sections,
                            show_all=show_all, group_by=group_by)
-    write_ci_reports(reports, junit_xml, sarif_path)
+    # With output.format=json and no output.file, stdout is the JSON document.
+    json_to_stdout = cfg.output_format == "json" and not cfg.output_file
+    write_ci_reports(reports, junit_xml, sarif_path, err=json_to_stdout)
     if baseline_path:
-        fail_on_failure = baseline_diff(reports, baseline_path).has_new
+        fail_on_failure = baseline_diff(
+            reports, baseline_path, err=json_to_stdout).has_new
     _exit_after_reports(reports, fail_on_failure, min_pass_rate,
                         allow_empty, allow_truncated)
 

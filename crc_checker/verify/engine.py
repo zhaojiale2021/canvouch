@@ -113,8 +113,6 @@ class VerifyEngine:
             if protections:
                 protections = filter_by_mux(protections, frame.data)
             if not protections:
-                report.channel_unverified_ids.setdefault(
-                    channel, set()).add(frame.arbitration_id)
                 if progress_callback:
                     progress_callback(frame_count, None)
                 if cancellation_token is not None:
@@ -123,6 +121,8 @@ class VerifyEngine:
 
             report.channel_verified_frames[channel] = (
                 report.channel_verified_frames.get(channel, 0) + 1)
+            report.channel_verified_ids.setdefault(
+                channel, set()).add(frame.arbitration_id)
 
             # Store frame data for hex-dump display (include channel). Only
             # frames with protection groups can appear in the report, so
@@ -219,8 +219,12 @@ class VerifyEngine:
             protected = id_map.get(channel, fallback_ids)
             protected = protected if protected is not None else set()
             observed = report.channel_observed_ids.get(channel, set())
-            unverified = report.channel_unverified_ids.get(channel, set())
-            matched = protected & (observed - unverified)
+            verified = report.channel_verified_ids.get(channel, set())
+            # An ID is unverified only when no frame of it ever reached a
+            # protection group: one DLC/mux-skipped frame must not erase a
+            # verified ID from the matched set.
+            report.channel_unverified_ids[channel] = observed - verified
+            matched = protected & verified
             report.channel_protected_ids[channel] = len(protected)
             report.channel_matched_ids[channel] = len(matched)
             report.channel_dbc[channel] = names.get(

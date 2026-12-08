@@ -49,10 +49,11 @@ def _print_group(group) -> None:
     for index, candidate in enumerate(group.candidates[:3]):
         marker = "->" if index == 0 else "  "
         profile = f" profile={candidate.profile}" if candidate.profile else ""
+        preset = candidate.preset or "custom"
         dataid = (f" DataID=0x{candidate.dataid:04X}"
                   if candidate.dataid is not None else "")
         range_text = candidate.crc_range.mode if candidate.crc_range else "auto"
-        click.echo(f"  {marker} {candidate.preset}{profile}{dataid} "
+        click.echo(f"  {marker} {preset}{profile}{dataid} "
                    f"[{range_text}] {candidate.matched}/{candidate.frames} "
                    f"({candidate.pass_rate:.1%})")
     if group.warning:

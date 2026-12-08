@@ -160,14 +160,20 @@ def _dataid_values(protection: MessageProtection) -> list[int | None]:
 
 
 def _preset_key(params) -> str:
-    """Canonical preset name for ``CRCParams`` (``name`` may carry a note)."""
+    """Canonical preset name for ``CRCParams`` ("" for a custom algorithm).
+
+    ``name`` may carry a note ("SUM8/XOR-FF (…)"); the preset is only reused
+    when the preset's own parameters are identical. A custom XOR seed or
+    polynomial must be written to ``crc.custom`` instead of being collapsed
+    onto a preset with different values.
+    """
     name = getattr(params, "name", "") or ""
     key = name.split(" (", 1)[0]
     try:
-        get_preset(key)
+        preset = get_preset(key)
     except KeyError:
-        return name
-    return key
+        return ""
+    return key if preset == params else ""
 
 
 def _candidate_specs(protection: MessageProtection) -> list[DiscoverCandidate]:
@@ -251,23 +257,26 @@ def _score_candidates(candidates: list[DiscoverCandidate],
         -item.pass_rate, -item.matched, item.priority, item.preset))
 
 
-def _read_frames(trace_paths: list[str], frame_id: int,
-                 channel: int | None, limit: int) -> list:
-    frames = []
+def _read_frames(trace_paths: list[str], frame_ids: set[int],
+                 limit: int) -> dict[int, list]:
+    """One pass over the traces, keeping up to ``limit`` frames per CAN ID."""
+    frames: dict[int, list] = {}
     for trace_path in trace_paths:
         with TraceReader(trace_path) as reader:
             for frame in reader.frames():
-                if frame.arbitration_id != frame_id:
+                if frame.arbitration_id not in frame_ids:
                     continue
-                if channel is not None and frame.channel != channel:
-                    continue
-                frames.append(frame)
-                if len(frames) >= limit:
-                    return frames
+                bucket = frames.setdefault(frame.arbitration_id, [])
+                if len(bucket) < limit:
+                    bucket.append(frame)
+        if all(len(frames.get(frame_id, [])) >= limit
+               for frame_id in frame_ids):
+            break
     return frames
 
 
-def discover_groups(cfg: RunConfig, trace_paths: list[str],
+def discover_groups(  # pylint: disable=too-many-locals
+                    cfg: RunConfig, trace_paths: list[str],
                     max_frames: int = DEFAULT_MAX_FRAMES,
                     min_frames: int = DEFAULT_MIN_FRAMES,
                     min_pass_rate: float = CONFIDENT_PASS_RATE,
@@ -277,13 +286,20 @@ def discover_groups(cfg: RunConfig, trace_paths: list[str],
     # A single-DBC map applies to every channel; only a per-channel map gets a
     # channel filter (otherwise channel 0's frames would hide the rest).
     single_map = not isinstance(setup.protection_map, ChannelProtectionMap)
+    targets = [(channel, protection)
+               for channel, protection
+               in iter_protection_groups(setup.protection_map)
+               if protection.checksum_signal is not None]
+    frames_by_id = _read_frames(trace_paths,
+                                {prot.frame_id for _, prot in targets},
+                                max_frames)
     groups: list[GroupDiscovery] = []
-    for channel, protection in iter_protection_groups(setup.protection_map):
+    for channel, protection in targets:
         signal = protection.checksum_signal
-        if signal is None:
-            continue
-        frames = _read_frames(trace_paths, protection.frame_id,
-                              None if single_map else channel, max_frames)
+        frames = frames_by_id.get(protection.frame_id, [])
+        if not single_map and channel is not None:
+            frames = [frame for frame in frames
+                      if frame.channel == channel]
         candidates = _candidate_specs(protection)
         _score_candidates(candidates, protection, frames)
         group = GroupDiscovery(
@@ -308,6 +324,20 @@ def discover_groups(cfg: RunConfig, trace_paths: list[str],
                            trace_paths=list(trace_paths))
 
 
+def _params_dict(params) -> dict:
+    """``crc.custom`` JSON for a non-preset CRCParams."""
+    return {
+        "width": params.width,
+        "poly": f"0x{params.polynomial:X}",
+        "init": f"0x{params.initial_value:X}",
+        "xor": f"0x{params.final_xor:X}",
+        "reflect_in": bool(params.reflect_in),
+        "reflect_out": bool(params.reflect_out),
+        "name": params.name or "custom",
+        "type": params.checksum_type or "crc",
+    }
+
+
 def _dataid_entries(report: DiscoveryReport) -> list[tuple[int, str, int]]:
     entries = []
     for group in report.confident_groups:
@@ -317,14 +347,15 @@ def _dataid_entries(report: DiscoveryReport) -> list[tuple[int, str, int]]:
     return entries
 
 
-def build_discovered_config(report: DiscoveryReport,
+def build_discovered_config(report: DiscoveryReport,  # pylint: disable=too-many-branches
                             base_config: dict | None = None) -> dict:
     """Build a runnable config from the confident candidates."""
     base = dict(base_config or {})
     base_crc = dict(base.get("crc") or {})
+    notes = ["Generated by canvouch discover.",
+             "Review the skipped groups before relying on this configuration."]
     config: dict = {
-        "_comment": ("Generated by canvouch discover. Review the skipped "
-                     "groups before relying on this configuration."),
+        "_comment": " ".join(notes),
         "dbcs": list(report.dbc_paths),
         "traces": list(report.trace_paths),
     }
@@ -345,11 +376,21 @@ def build_discovered_config(report: DiscoveryReport,
         if key in base_crc:
             crc[key] = base_crc[key]
 
+    # A custom algorithm can only be written once (crc.custom); distinct
+    # custom parameter sets per message have no config representation.
+    custom_params = {group.best.params for group in report.confident_groups
+                     if group.best is not None and not group.best.profile
+                     and not group.best.preset}
+    if len(custom_params) == 1:
+        crc["custom"] = _params_dict(next(iter(custom_params)))
+    elif len(custom_params) > 1:
+        notes.append("Several custom CRC parameter sets were discovered; "
+                     "those groups are left in crc.skip.")
+        config["_comment"] = " ".join(notes)
+
     for group in report.groups:
-        # crc.overrides matches frame ids/names only; range/message-profile and
-        # skip entries match the (more specific) checksum signal name.
-        override_key = (group.frame_name
-                        or f"0x{group.frame_id:03X}")
+        # crc.overrides and crc.range_overrides both prefer the checksum
+        # signal name, so two CRC instances on one frame stay independent.
         detail_key = (group.checksum_name or group.frame_name
                       or f"0x{group.frame_id:03X}")
         best = group.best
@@ -358,8 +399,14 @@ def build_discovered_config(report: DiscoveryReport,
             continue
         if best.profile:
             crc["message_profiles"][detail_key] = best.profile
+        elif not best.preset:
+            # Custom params: inherit crc.custom (only when it is unambiguous).
+            if len(custom_params) == 1:
+                crc["range_overrides"][detail_key] = _range_dict(best.crc_range)
+            else:
+                crc["skip"].append(detail_key)
         else:
-            crc["overrides"][override_key] = best.preset
+            crc["overrides"][detail_key] = best.preset
             crc["range_overrides"][detail_key] = _range_dict(best.crc_range)
     for section in ("profiles", "dataid_lists"):
         if not crc[section]:

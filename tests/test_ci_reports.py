@@ -104,6 +104,27 @@ def _write_config(tmp_path: Path, source: str, trace: Path, out_name: str) -> Pa
     return path
 
 
+def test_ci_messages_do_not_corrupt_json_stdout(tmp_path):
+    """JSON on stdout stays parseable when --junit-xml/--sarif print notices."""
+    config = json.loads((EXAMPLE / "config.json").read_text(encoding="utf-8"))
+    config["dbc"] = str(EXAMPLE / "dbc")
+    config["traces"] = [str(TRACE)]
+    config["dataid"] = {"json": str(EXAMPLE / "dbc" / "dataid.json")}
+    config["output"] = {"format": "json"}          # no file → stdout
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    junit = tmp_path / "junit.xml"
+
+    result = CliRunner().invoke(cli, [
+        "run", "-c", str(path), "--junit-xml", str(junit)])
+    assert result.exit_code == 0, result.output
+    document = json.loads(result.stdout)
+    assert document["schema_version"] == 1
+    assert "JUnit:" not in result.stdout
+    assert "JUnit:" in result.stderr
+    assert junit.is_file()
+
+
 def test_cli_writes_ci_reports_and_gates_on_new_failures(tmp_path):
     """--junit-xml/--sarif write files; --baseline fails only on new failures."""
     good_cfg = _write_config(tmp_path, "config.json", TRACE, "good.json")
