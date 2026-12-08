@@ -13,6 +13,7 @@ from crc_checker.core.models import CRCParams
 from crc_checker.crc.presets import get_preset, get_validation, list_presets
 from crc_checker.dbc.parser import parse_dbc
 from crc_checker import __version__
+from cli.ci import baseline_diff, write_ci_reports
 from cli.discover import discover_cmd
 from cli.infer import infer_cmd
 from cli.protect import protect_cmd, recalc_cmd
@@ -53,7 +54,9 @@ class GroupedCommand(click.Command):
             "output_fmt", "output_file", "json_file", "only_failures",
             "show_all", "group_by", "max_report_sections",
         }),
-        ("CI gates", {"fail_on_failure", "min_pass_rate", "allow_empty", "allow_truncated"}),
+        ("CI gates", {"fail_on_failure", "min_pass_rate", "allow_empty",
+                      "allow_truncated", "junit_xml", "sarif_path",
+                      "baseline_path"}),
     )
 
     def format_options(self, ctx, formatter):
@@ -303,6 +306,15 @@ cli.add_command(protect_cmd)
               help="Allow a CI gate to pass when a trace hit its frame cap")
 @click.option("--json-file", default=None, type=click.Path(),
               help="Write JSON output to this file (default: standard output)")
+@click.option("--junit-xml", "junit_xml", default=None,
+              type=click.Path(dir_okay=False),
+              help="Write JUnit XML results (Jenkins/GitLab/Azure)")
+@click.option("--sarif", "sarif_path", default=None,
+              type=click.Path(dir_okay=False),
+              help="Write SARIF 2.1.0 results (GitHub code scanning)")
+@click.option("--baseline", "baseline_path", default=None,
+              type=click.Path(exists=True, dir_okay=False),
+              help="Fail only on failures absent from this JSON run document")
 # pylint: disable=too-many-arguments,too-many-positional-arguments
 # pylint: disable=too-many-locals,too-many-branches,too-many-statements
 # pylint: disable=import-outside-toplevel
@@ -316,7 +328,7 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
            dbc_merge, frame_ids, output_fmt, output_file,
            only_failures, show_all, group_by, max_report_sections, max_frames,
            verbose, fail_on_failure, min_pass_rate, allow_empty,
-           allow_truncated, json_file):
+           allow_truncated, json_file, junit_xml, sarif_path, baseline_path):
     """Verify CRC and Rolling Counter in CAN trace files.
 
     This builds a RunConfig and calls the same ``run_config`` pipeline as
@@ -429,6 +441,9 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
 
     guard_output_path(json_file or output_file,
                       list(trace_files) + list(dbc_paths))
+    for path in (junit_xml, sarif_path):
+        guard_output_path(path, list(trace_files) + list(dbc_paths)
+                          + [json_file or output_file])
     if verbose:
         _echo_verbose_setup(setup, cfg.traces, err=output_fmt == "json",
                             include_protection_count=True)
@@ -444,6 +459,9 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
                            only_failures,
                            cfg.max_report_sections,
                            show_all=show_all, group_by=group_by)
+    write_ci_reports(reports, junit_xml, sarif_path)
+    if baseline_path:
+        fail_on_failure = baseline_diff(reports, baseline_path).has_new
     _exit_after_reports(reports, fail_on_failure, min_pass_rate,
                         allow_empty, allow_truncated)
 
@@ -487,9 +505,19 @@ def list_presets_cmd():
               help="Allow a CI gate to pass when no checks were performed")
 @click.option("--allow-truncated", is_flag=True,
               help="Allow a CI gate to pass when a trace hit its frame cap")
+@click.option("--junit-xml", "junit_xml", default=None,
+              type=click.Path(dir_okay=False),
+              help="Write JUnit XML results (Jenkins/GitLab/Azure)")
+@click.option("--sarif", "sarif_path", default=None,
+              type=click.Path(dir_okay=False),
+              help="Write SARIF 2.1.0 results (GitHub code scanning)")
+@click.option("--baseline", "baseline_path", default=None,
+              type=click.Path(exists=True, dir_okay=False),
+              help="Fail only on failures absent from this JSON run document")
 # pylint: disable=too-many-branches,too-many-statements,too-many-arguments,too-many-positional-arguments,too-many-locals
 def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
-            min_pass_rate, allow_empty, allow_truncated):
+            min_pass_rate, allow_empty, allow_truncated,
+            junit_xml, sarif_path, baseline_path):
     """Run verification from a JSON config file.
 
     Generate an example config:  canvouch gen-config example.json
@@ -530,6 +558,9 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
 
     guard_output_path(cfg.output_file,
                       [cfg.dbc, *cfg.dbcs, *trace_paths])
+    for path in (junit_xml, sarif_path):
+        guard_output_path(path, [cfg.dbc, *cfg.dbcs, *trace_paths,
+                                 cfg.output_file])
 
     # Everything below (DBC selection → DataID → CRC config → verify) lives in
     # crc_checker.verify.runner so the web API cannot drift from the CLI.
@@ -556,6 +587,9 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
                                                index=index),
                            cfg.only_failures, cfg.max_report_sections,
                            show_all=show_all, group_by=group_by)
+    write_ci_reports(reports, junit_xml, sarif_path)
+    if baseline_path:
+        fail_on_failure = baseline_diff(reports, baseline_path).has_new
     _exit_after_reports(reports, fail_on_failure, min_pass_rate,
                         allow_empty, allow_truncated)
 

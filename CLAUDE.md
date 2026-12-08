@@ -38,6 +38,8 @@ canvouch recalc -c examples/example/config.json -t examples/example/trace/exampl
 canvouch run -c examples/example/config.json -v
 canvouch run -c examples/example/config.json --show-all          # every verdict
 canvouch run -c examples/example/config.json --fail-on-failure   # CI gate
+canvouch run -c examples/example/config.json --junit-xml out.xml --sarif out.sarif
+canvouch run -c examples/example/config.json --baseline previous.json  # new failures only
 canvouch gen-config example.json
 canvouch preprocess-dataid --xlsx dataid.xlsx -o dataid.json
 ./run_web.sh 8000                       # Windows: run_web.bat 8000

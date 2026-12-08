@@ -90,6 +90,10 @@ directories without parsing a trace. `canvouch explain` (or
 `inspect --config`) prints the algorithm, E2E profile, CRC range, DataID
 value/source and counter limit every protection group will actually use.
 
+For CI, `--junit-xml`, `--sarif` and `--baseline previous.json` publish results
+and gate only on new failures; see [docs/ci.md](docs/ci.md) and the composite
+action in `examples/ci/canvouch.yml`.
+
 ```bash
 canvouch run -c examples/example/config.json --fail-on-failure
 ```

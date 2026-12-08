@@ -1,0 +1,40 @@
+# Copy this file to .github/workflows/canvouch.yml in a project that uses
+# CanVouch. It verifies the bundled synthetic example and uploads the HTML,
+# JUnit and SARIF artefacts. Swap `config` for your own project config.
+#
+# To see the gate work, point `config` at examples/example/config_bad.json:
+# the job fails; switch back to config.json and it passes again.
+name: CanVouch
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Published action (uses the PyPI release):
+      - uses: zhaojiale2021/canvouch/.github/actions/verify@v0.3.0
+        with:
+          config: examples/example/config.json
+          report-path: examples/example/report.html
+          junit-xml: canvouch-junit.xml
+          sarif: canvouch.sarif
+
+      # Inside the CanVouch repository itself, install this checkout instead:
+      # - uses: ./.github/actions/verify
+      #   with:
+      #     version: .
+      #     config: examples/example/config.json
+
+      # Optional: publish SARIF to GitHub code scanning.
+      # - uses: github/codeql-action/upload-sarif@v3
+      #   if: always()
+      #   with:
+      #     sarif_file: canvouch.sarif

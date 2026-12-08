@@ -1,0 +1,91 @@
+name: CanVouch Verify
+description: >-
+  Install CanVouch, verify a config against a trace and upload the HTML/JUnit/
+  SARIF artefacts. Fails the job when verification fails.
+author: CanVouch
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  config:
+    description: Path to the CanVouch config.json
+    required: true
+  version:
+    description: pip requirement for CanVouch (use "." for this checkout)
+    required: false
+    default: canvouch
+  python-version:
+    description: Python version used to run CanVouch
+    required: false
+    default: "3.11"
+  report-path:
+    description: HTML report written by the config (uploaded as an artefact)
+    required: false
+    default: report.html
+  junit-xml:
+    description: Optional JUnit XML output path
+    required: false
+    default: ""
+  sarif:
+    description: Optional SARIF output path (feed it to code scanning)
+    required: false
+    default: ""
+  baseline:
+    description: Optional baseline JSON (fail only on new failures)
+    required: false
+    default: ""
+  artifact-name:
+    description: Name of the uploaded artefact
+    required: false
+    default: canvouch-report
+  extra-args:
+    description: Extra arguments appended to `canvouch run`
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install CanVouch
+      shell: bash
+      run: python -m pip install --upgrade pip "${{ inputs.version }}"
+    - name: Run CanVouch
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        JUNIT: ${{ inputs.junit-xml }}
+        SARIF: ${{ inputs.sarif }}
+        BASELINE: ${{ inputs.baseline }}
+        EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        args=(run -c "$CONFIG" --fail-on-failure)
+        if [ -n "$JUNIT" ]; then args+=(--junit-xml "$JUNIT"); fi
+        if [ -n "$SARIF" ]; then args+=(--sarif "$SARIF"); fi
+        if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
+        # shellcheck disable=SC2086  # extra args are intentionally split
+        canvouch "${args[@]}" $EXTRA_ARGS
+    - name: Upload HTML report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        if-no-files-found: ignore
+        path: ${{ inputs.report-path }}
+    - name: Upload JUnit XML
+      if: always() && inputs.junit-xml != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}-junit
+        if-no-files-found: ignore
+        path: ${{ inputs.junit-xml }}
+    - name: Upload SARIF
+      if: always() && inputs.sarif != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}-sarif
+        if-no-files-found: ignore
+        path: ${{ inputs.sarif }}
