@@ -565,15 +565,36 @@ def test_supported_profile_hint_beats_width_rule():
     assert classify_crc_algo("E2E Profile 11 CRC") != "p01"
 
 
-def test_unknown_profile_hint_falls_back_to_width():
-    """An unimplemented "Profile 9" hint must not block the width rule."""
+def test_unknown_profile_hint_is_skipped_not_guessed():
+    """An unimplemented "Profile 9" hint must not be downgraded to the width rule."""
     protection_map = DBCProtectionMap()
     protection_map.messages[0x601] = [MessageProtection(
         frame_id=0x601, frame_name="M2", dlc=64, crc_profile="Profile 9",
         checksum_signal=SignalInfo(name="CRC_ID", start_bit=0, length=16))]
 
     protection_map.apply_profiles(load_profiles({}), select_by_width=True)
-    assert protection_map.messages[0x601][0].e2e_profile == "Profile 5"
+    group = protection_map.messages[0x601][0]
+    assert group.e2e_profile == ""
+
+    counts = apply_crc_config(
+        RunConfig(crc_profile_by_width=True), protection_map)
+    assert counts["profile_unsupported"] == 1
+    assert group.checksum_signal is None
+
+
+def test_unsupported_dataid_profile_hint_is_skipped():
+    """A DataID remark naming an unimplemented profile drops the checksum."""
+    dataid_map = DataIDMap()
+    dataid_map.add(0x602, "CRC_ID", 0x1234, profile="Profile 9")
+    protection_map = DBCProtectionMap()
+    protection_map.messages[0x602] = [MessageProtection(
+        frame_id=0x602, frame_name="M3", dlc=64,
+        checksum_signal=SignalInfo(name="CRC_ID", start_bit=0, length=8))]
+    protection_map.apply_dataid_map(dataid_map)
+
+    counts = apply_crc_config(RunConfig(), protection_map)
+    assert counts["profile_unsupported"] == 1
+    assert protection_map.messages[0x602][0].checksum_signal is None
 
 
 def test_custom_crc_rejects_bare_decimal_string():

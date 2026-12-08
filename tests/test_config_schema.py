@@ -19,6 +19,7 @@ from crc_checker.config import (
     generate_example_config,
 )
 from crc_checker.core.models import CHECKSUM_TYPES, VALID_RANGE_MODES
+from crc_checker.crc.presets import get_validation
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "config.schema.json"
 
@@ -77,6 +78,9 @@ def test_generated_example_config_validates(tmp_path):
     # profile keys, otherwise users start from a stale example.
     assert "dataid_lists" in generated["crc"]
     assert "p22" in generated["crc"]["_profiles_comment"]
+    # A starter config must not warn that its default preset was never
+    # verified against real data.
+    assert get_validation(generated["crc"]["preset"])[0] == "validated"
 
 
 def test_dataid_mapping_accepts_a_name_or_an_inline_object():

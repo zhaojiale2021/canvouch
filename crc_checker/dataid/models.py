@@ -30,9 +30,12 @@ class DataIDMap:
         self._map: dict[tuple[int, str], int] = {}  # (frame_id, signal_name) → dataid
         self._profiles: dict[tuple[int, str], str] = {}  # (frame_id, signal_name) → profile
         self._frame_names: dict[tuple[int, str], str] = {}  # (frame_id, signal_name) → msg name
-        # Normalized index: (frame_id, normalize_signal_key(name)) → dataid
-        self._norm: dict[tuple[int, str], int] = {}
-        self._norm_profiles: dict[tuple[int, str], str] = {}
+        # Normalized index: (frame_id, normalize_signal_key(name)) → all raw
+        # spellings that collapsed onto it. Keeping every spelling lets
+        # ``get_normalized`` refuse a lossy match when sibling entries carry
+        # conflicting DataIDs instead of silently handing one instance's value
+        # to the other.
+        self._norm_values: dict[tuple[int, str], dict[str, tuple[int, str]]] = {}
 
     def add(self, frame_id: int, signal_name: str, dataid: int, profile: str = ""):
         """Register a DataID for a specific checksum signal.
@@ -51,20 +54,40 @@ class DataIDMap:
             self._profiles.pop(key, None)
         norm_key = normalize_signal_key(signal_name)
         if norm_key:
-            norm_pair = (frame_id, norm_key)
-            self._norm[norm_pair] = dataid
-            if profile:
-                self._norm_profiles[norm_pair] = profile
-            else:
-                self._norm_profiles.pop(norm_pair, None)
+            self._norm_values.setdefault(
+                (frame_id, norm_key), {})[signal_name] = (dataid, profile)
 
     def get(self, frame_id: int, signal_name: str) -> int | None:
         """Get DataID for a frame/signal pair, or None if not found."""
         return self._map.get((frame_id, signal_name))
 
+    def _normalized_value(self, frame_id: int,
+                          signal_name: str) -> tuple[int, str] | None:
+        """Resolve a normalized name only when every spelling agrees.
+
+        Two workbook rows such as ``CCU_1_CRC_1`` and ``CCU_1_CRC1`` normalize
+        to the same key. If they disagree, the match is ambiguous and must not
+        guess; the exact lookup (strategy 0) still resolves each spelling.
+        """
+        entries = self._norm_values.get(
+            (frame_id, normalize_signal_key(signal_name)))
+        if not entries:
+            return None
+        values = set(entries.values())
+        if len(values) != 1:
+            return None
+        return next(iter(values))
+
     def get_normalized(self, frame_id: int, signal_name: str) -> int | None:
         """Get DataID by normalized (underscore/case-insensitive) signal name."""
-        return self._norm.get((frame_id, normalize_signal_key(signal_name)))
+        value = self._normalized_value(frame_id, signal_name)
+        return value[0] if value is not None else None
+
+    def has_normalized_conflict(self, frame_id: int, signal_name: str) -> bool:
+        """True when several spellings of ``signal_name`` carry different values."""
+        entries = self._norm_values.get(
+            (frame_id, normalize_signal_key(signal_name)))
+        return bool(entries) and len(set(entries.values())) > 1
 
     def get_profile(self, frame_id: int, signal_name: str) -> str | None:
         """Get profile hint for a frame/signal pair, or None."""
@@ -72,7 +95,8 @@ class DataIDMap:
 
     def get_profile_normalized(self, frame_id: int, signal_name: str) -> str | None:
         """Get profile hint by normalized signal name, or None."""
-        return self._norm_profiles.get((frame_id, normalize_signal_key(signal_name)))
+        value = self._normalized_value(frame_id, signal_name)
+        return (value[1] or None) if value is not None else None
 
     def __len__(self) -> int:
         return len(self._map)
@@ -201,13 +225,8 @@ class DataIDMap:
             else:
                 self._profiles.pop(key, None)
         # Merge normalized index (kept in sync with the exact map)
-        for key, value in other._norm.items():  # pylint: disable=protected-access
-            self._norm[key] = value
-            profile = other._norm_profiles.get(key, "")  # pylint: disable=protected-access
-            if profile:
-                self._norm_profiles[key] = profile
-            else:
-                self._norm_profiles.pop(key, None)
+        for key, entries in other._norm_values.items():  # pylint: disable=protected-access
+            self._norm_values.setdefault(key, {}).update(entries)
         for key, fname in other._frame_names.items():  # pylint: disable=protected-access
             if fname:
                 self._frame_names[key] = fname

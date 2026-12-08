@@ -157,9 +157,42 @@ class TestDataIDMapUpdate:
         assert dm1.get(0x200, "Checksum_Y") == 0x0099  # overwritten
         assert dm1.get(0x300, "Checksum_Z") == 0x0030  # new
 
+class TestDataIDMapNormalizedConflicts:
+    """Lossy normalization must not hand one sibling entry to another."""
+
+    def test_conflicting_sibling_values_are_not_matched(self):
+        """Two spellings with different DataIDs make the normalized key ambiguous."""
+        data = DataIDMap()
+        data.add(0x100, "CCU_1_CRC_1", 0x1111)
+        data.add(0x100, "CCU_1_CRC1", 0x2222)
+        assert data.get(0x100, "CCU_1_CRC_1") == 0x1111
+        assert data.get_normalized(0x100, "CCU_1_CRC_1") is None
+        assert data.get_normalized(0x100, "CCU-1-CRC-1") is None
+        assert data.has_normalized_conflict(0x100, "CCU_1_CRC-1")
+
+    def test_same_value_under_two_spellings_still_matches(self):
+        """Equivalent spellings that agree on the value remain usable."""
+        data = DataIDMap()
+        data.add(0x100, "CCU_1_CRC_2", 0x0414)
+        data.add(0x100, "CCU_1_CRC2", 0x0414)
+        assert data.get_normalized(0x100, "CCU-1-CRC-2") == 0x0414
+        assert not data.has_normalized_conflict(0x100, "CCU_1_CRC2")
+
+    def test_update_detects_cross_map_conflict(self):
+        """Merging sheets that disagree on the same normalized key is ambiguous."""
+        current = DataIDMap()
+        current.add(0x100, "CCU_1_CRC_2", 0x0414)
+        other = DataIDMap()
+        other.add(0x100, "CCU_1_CRC2", 0x0420)
+        current.update(other)
+        assert current.get_normalized(0x100, "CCU_1_CRC_2") is None
+
+
+class TestDataIDMapRows:
+    """Row parsing edge cases."""
+
     def test_row_skips_missing_message_id_header(self):
         """A missing header column never reads the row's final cell as an ID."""
-
         mapping = ColumnMapping(
             col_signal_name="Signal", col_message_id="Message ID",
             col_dataid_hi="DataID", col_dataid_lo=-1,

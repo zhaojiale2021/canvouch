@@ -362,6 +362,18 @@ def profile_key_from_hint(hint: str) -> str | None:  # pylint: disable=too-many-
     return key
 
 
+def profile_hint_supported(hint: str, profiles: dict | None = None) -> bool:
+    """True when a hint names no profile number or one we can compute.
+
+    Hints without a number ("E2E CRC") are not judged here. An explicit
+    unimplemented number ("Profile 9") returns False so callers can skip the
+    checksum instead of guessing a layout from its width.
+    """
+    key = profile_key_from_hint(hint)
+    available = BUILTIN_PROFILES if profiles is None else profiles
+    return key is None or key in available
+
+
 def profile_key_from_width(width: int) -> str | None:
     """Map a CRC signal width in bits to a legacy profile key (16 → "p05", 8 → "p01").
 

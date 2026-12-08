@@ -314,6 +314,22 @@ class TestServiceHelpers:
         assert store.get("r0") is None
         assert store.get("r2") is not None
 
+    def test_run_store_bounds_the_cached_payload(self, tmp_path, monkeypatch):
+        """A huge cached payload is trimmed like the job result is."""
+        # pylint: disable=import-outside-toplevel
+        from webapp import service
+
+        monkeypatch.setattr(service, "MAX_JOB_RESULT_BYTES", 500)
+        payload = {"reports": [{
+            "failures": [{"detail": "x" * 100} for _ in range(20)]}]}
+        store = RunStore(tmp_path / "runs", max_runs=1)
+        store.add(RunOutcome(run_id="r0", created_at=0.0, project_id="p",
+                             trace_name="t", payload=payload))
+        stored = store.get("r0")
+        assert stored is not None
+        assert stored.payload["result_truncated"] is True
+        assert "failures" not in stored.payload["reports"][0]
+
     def test_run_store_removes_split_parts_on_evict(self, tmp_path):
         """Evicting a run also removes its split parts (deleting only the
         main file would leave the parts on disk forever).

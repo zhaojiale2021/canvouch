@@ -18,7 +18,7 @@ it, and compare runs over time.
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes | High |
 | Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), self-contained HTML with byte highlighting, RC trend charts, split reports (all parts announced) | High |
 | Web | Project mode, manual upload, sample traces, async jobs, cancel, token gate, upload caps, version panel | Medium |
-| Engineering | 705 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PyPI/GHCR release with automatic GitHub Release | High |
+| Engineering | 714 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release | High |
 
 Known weak spots (from the 2026-11-20 review) are listed in
 [Open issues](#open-issues-not-fixed-in-this-pass) below.
@@ -166,30 +166,16 @@ Legend: ✅ shipped · ◻ planned · blank = not scheduled.
 
 ## Open issues (not fixed in this pass)
 
-Ranked by risk. Each is a candidate GitHub issue.
+1. **Web manual mode cannot express custom/advanced CRC config (Medium).**
+   The API already accepts the full `crc` section (`custom`, `overrides`,
+   `profiles`, `range_overrides`, `skip`), but the page exposes no editor for
+   it. Tracked as N5 below.
 
-1. **Upload bodies are only capped after receipt (High).** A chunked
-   `multipart/form-data` request has no `Content-Length`, so Starlette spools the
-   whole body before `_save_upload` counts it. A `Content-Length` pre-check is
-   shipped; the streaming receive-wrapper is still needed.
-2. **Job result retention is unbounded before trimming (Medium).** Failure rows
-   and RC trend points are materialised before `_bounded_result` runs, and the
-   full payload is retained in the run store. Add caps at serialisation time and
-   bound `RunOutcome.payload`.
-3. **Web manual mode cannot express custom/advanced CRC config (Medium).**
-4. **Wheels ship no `examples/` (Low-Medium).** `pip install canvouch[web]`
-   starts with an empty project list; package the example or document manual
-   mode for pip installs.
-5. **Fuzzy DataID matching can copy a sibling instance's DataID (Low-Medium).**
-   Improve the sibling guard and report a missing entry instead of guessing.
-6. **`parse_sum_byte_range` widens on unrelated byte mentions (Low).** Limit
-   the range to the contiguous list before any "checksum lives in" phrase.
-7. **Unsupported E2E profile numbers still fall through to generic CRC (Low).**
-   Prefer an explicit "unsupported profile" skip over a plausible wrong CRC.
-8. **Dependency audits are scheduled, not PR gates (Low).**
-9. **Pre-push hook has no POSIX installer (Low).**
-10. **`gen-config` defaults to an unverified preset (Low).** It warns
-    immediately on every generated starter.
+The 2026-12-08 pass fixed the other items from the 2026-11-20 review: the
+chunked-upload pre-check, unbounded run payloads, lossy DataID collisions,
+sum-range widening, unsupported-profile fallthrough, example availability for
+pip installs, PR dependency review, the POSIX hook installer and the generated
+config preset.
 
 ## Non-goals
 

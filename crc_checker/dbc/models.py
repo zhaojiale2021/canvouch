@@ -128,6 +128,11 @@ class ProtectionMapOps:  # pylint: disable=protected-access
         return sum(pm._apply_profiles(profiles, select_by_width, default_key)
                    for pm in self._maps())
 
+    def apply_unsupported_profile_skip(self, profiles: dict) -> int:
+        """Drop checksums whose DataID hint names an unimplemented profile."""
+        return sum(pm._apply_unsupported_profile_skip(profiles)
+                   for pm in self._maps())
+
     def apply_message_profiles(self, overrides: dict, profiles: dict) -> int:
         """Apply explicitly configured E2E profiles per message."""
         return sum(pm._apply_message_profiles(overrides, profiles)
@@ -561,9 +566,11 @@ class DBCProtectionMap(ProtectionMapOps):
             for prot in prot_list:
                 key = profile_key_from_hint(prot.crc_profile)
                 if key is not None and key not in profiles:
-                    # An unsupported/unconfigured profile hint (e.g. "Profile
-                    # 11") must not block the width fallback below.
-                    key = None
+                    # An explicit hint for an unimplemented profile (e.g.
+                    # "Profile 9") must not be downgraded to the width guess:
+                    # that verifies frames with a plausible-but-wrong layout.
+                    # ``apply_unsupported_profile_skip`` drops the checksum.
+                    continue
                 if key is None and select_by_width and prot.checksum_signal:
                     key = profile_key_from_width(prot.checksum_signal.length)
                 if key is None:
@@ -574,6 +581,31 @@ class DBCProtectionMap(ProtectionMapOps):
                 _assign_profile(prot, profile)
                 applied += 1
         return applied
+
+    def _apply_unsupported_profile_skip(self, profiles: dict) -> int:
+        """Drop checksums whose explicit profile hint cannot be computed.
+
+        The DataID Remark column may name a profile this build does not
+        implement (e.g. "Profile 9"). Keeping the global/default CRC would
+        verify every frame with a plausible-but-wrong layout, so the checksum
+        is dropped (the rolling counter is still verified) — the same
+        treatment as an externally specified algorithm.
+
+        Returns:
+            Number of checksum signals dropped.
+        """
+        # pylint: disable=import-outside-toplevel
+        from crc_checker.crc.profiles import profile_hint_supported
+
+        dropped = 0
+        for prot_list in self.messages.values():
+            for prot in prot_list:
+                if not prot.checksum_signal or not prot.crc_profile:
+                    continue
+                if not profile_hint_supported(prot.crc_profile, profiles):
+                    prot.checksum_signal = None
+                    dropped += 1
+        return dropped
 
     def _apply_message_profiles(self, overrides: dict, profiles: dict) -> int:
         """Assign an explicitly configured E2E profile to matching groups.

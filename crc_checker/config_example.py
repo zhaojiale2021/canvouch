@@ -15,7 +15,9 @@ def generate_example_config(output_path: str):
         "traces": ["test_data/trace.blf"],
         "crc": {
             "_comment": "Use 'preset' for built-in, or 'custom' for custom algorithm.",
-            "preset": "CRC8/AUTOSAR",
+            # A validated preset: the starter config must not warn that its
+            # default algorithm was never checked against real data.
+            "preset": "CRC8/SAE-J1850",
             "byte_swap": False,
             "profile_by_width": False,
             "_profiles_comment": (

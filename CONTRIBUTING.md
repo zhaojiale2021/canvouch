@@ -33,10 +33,13 @@ npm run test:component
 npm run build                          # also mirrors dist into webapp/static/dist
 ```
 
-`pylint` is pinned in `requirements.txt` (4.1.4) so the pre-push hook and CI
-agree. CI additionally runs Python 3.11/3.12/3.13 pytest jobs, Windows, the
-wheel smoke test and the committed-`dist` freshness check (pylint runs on the
-3.11 job).
+`pylint` is pinned in `requirements.txt` (4.1.5) so the pre-push hook and CI
+agree. CI additionally runs Python 3.11/3.12/3.13 pytest jobs, a Windows job,
+a Docker build smoke test, the wheel smoke test and the committed-`dist`
+freshness check (pylint runs on the 3.11 job).
+
+Install the pre-push hook once after cloning (Windows: `install-hooks.bat`;
+POSIX: `./install-hooks.sh`).
 
 ## Conventions
 

@@ -111,6 +111,10 @@ publishes the wheel to PyPI and the image to GHCR, then creates the GitHub
 Release with generated notes (the PyPI trusted publisher must be configured once
 in the repository settings).
 
+The wheel does not bundle `examples/`. After a bare `pip install canvouch[web]`
+the project list starts empty: use the page's manual upload mode, or point
+`CANVOUCH_PROJECTS_DIR` at a directory of projects.
+
 ## 🌐 Web version
 
 ```bash

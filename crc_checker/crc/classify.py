@@ -35,6 +35,19 @@ _BYTE_RANGE_RE = re.compile(
     r'BYTES?\s*(\d+)\s*(?:\.{2,}|-|~|TO)\s*(\d+)', re.IGNORECASE)
 # "(... ) and 0xFF" / "... and (0xFF)" — optional parentheses around the mask.
 _AND_MASK_RE = re.compile(r'AND\s*\(?\s*0XFF', re.IGNORECASE)
+# Where the checksum itself lives ("checksum lives in byte0", "校验和放在byte0").
+# That byte is not part of a summed byte list, so it is removed before the
+# enumerated fallback below; a trailing "+byte1"/"..7" keeps the byte in place
+# because it is part of a range expression.
+_CHECKSUM_LOCATION_RE = re.compile(
+    r'(?:(?:CHECKSUM|CRC)\s+(?:LIVES|RESIDES|SITS)\s+(?:IN|AT)'
+    r'|(?:CHECKSUM|CRC)\s+IS\s+(?:STORED|LOCATED)\s+(?:IN|AT)'
+    r'|(?:CHECKSUM|CRC)\s+(?:IS\s+)?(?:IN|AT)'
+    r'|(?:校验和|校验|CRC)\s*(?:位于|放在|在))'
+    r'\s*BYTE\s*\d+'
+    r'(?!\s*(?:\+|~|-|\.\.|…)\s*(?:BYTE\s*)?\d)',
+    re.IGNORECASE,
+)
 
 
 def _profile_key_from_comment(number: int, desc_u: str) -> str:  # pylint: disable=too-many-return-statements
@@ -128,13 +141,20 @@ def parse_sum_byte_range(comment: str) -> tuple[int, int] | None:
     Returns:
         Inclusive (start_byte, end_byte), or None when the comment lists no bytes.
     """
+    text = comment or ''
+    # Drop a "the checksum lives in byte N" clause: that byte stores the
+    # checksum and must not widen the summed range. Example: "byte1+...+byte7
+    # are summed; the checksum is stored in byte0" covers bytes 1..7, not 0..7.
+    location = _CHECKSUM_LOCATION_RE.search(text)
+    if location:
+        text = f"{text[:location.start()]} {text[location.end():]}"
     # Compact "byte1..7" / "bytes 1-7" range form first (the upper bound often
     # has no "byte" stem, so the plain index regex would miss it and read "1"
     # alone).
-    range_hit = _BYTE_RANGE_RE.search(comment or '')
+    range_hit = _BYTE_RANGE_RE.search(text)
     if range_hit:
         return (int(range_hit.group(1)), int(range_hit.group(2)))
-    indices = [int(n) for n in _BYTE_INDEX_RE.findall(comment or '')]
+    indices = [int(n) for n in _BYTE_INDEX_RE.findall(text)]
     return (min(indices), max(indices)) if indices else None
 
 

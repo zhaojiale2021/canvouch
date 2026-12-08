@@ -78,12 +78,12 @@ def _serialized_size(value) -> int:
 
 
 def _bounded_result(result: dict) -> dict:
-    """Keep one job result under :data:`MAX_JOB_RESULT_BYTES`.
+    """Keep one JSON result under :data:`MAX_JOB_RESULT_BYTES`.
 
     A successful run can retain thousands of failure rows and trend points.
-    The HTML report is the complete artefact; the in-memory job result only
-    needs enough for the results view, so heavy lists are truncated first and
-    dropped entirely as a last resort.
+    The HTML report is the complete artefact; the in-memory job result and the
+    cached run payload only need enough for the results view, so heavy lists
+    are truncated first and dropped entirely as a last resort.
     """
     if _serialized_size(result) <= MAX_JOB_RESULT_BYTES:
         return result
@@ -762,7 +762,14 @@ class RunStore:
                     pass
 
     def add(self, outcome: RunOutcome) -> None:
-        """Record a finished run and evict the least recently used beyond max."""
+        """Record a finished run and evict the least recently used beyond max.
+
+        The payload is bounded here as well as in the job result: the run store
+        keeps finished runs for an hour, and an unbounded payload (thousands of
+        failure rows plus trend points) would otherwise stay resident long
+        after the job itself was trimmed.
+        """
+        outcome.payload = _bounded_result(outcome.payload)
         outcome.last_access = outcome.created_at
         with self._lock:
             self._runs[outcome.run_id] = outcome

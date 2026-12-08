@@ -209,3 +209,15 @@ class TestParseSumByteRange:
         """A comment without a byte list yields None (caller keeps the default)."""
         assert parse_sum_byte_range("CRC8算法另附文件") is None
         assert parse_sum_byte_range("") is None
+
+    def test_checksum_location_byte_is_excluded(self):
+        """The byte that stores the checksum is not part of the summed list."""
+        assert parse_sum_byte_range(
+            "Byte1+Byte2+...Byte7 are summed; checksum lives in byte0") == (1, 7)
+        assert parse_sum_byte_range(
+            "校验和放在byte0，计算范围Byte1+Byte2+…+Byte7") == (1, 7)
+
+    def test_checksum_location_keeps_a_range_expression(self):
+        """'checksum in byte0+byte1' describes a 16-bit field, not a location."""
+        assert parse_sum_byte_range(
+            "Checksum in byte0+byte1 over the payload") == (0, 1)

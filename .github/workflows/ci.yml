@@ -120,6 +120,21 @@ jobs:
           exit 1
         fi
 
+  dependency-review:
+    # Fast PR gate for newly introduced vulnerable dependencies; the scheduled
+    # Security workflow still audits the full resolved trees every week.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/dependency-review-action@v4
+      with:
+        fail-on-severity: high
+
   docker:
     # The image must build on the interpreter the backend matrix tests.
     runs-on: ubuntu-24.04
@@ -148,7 +163,7 @@ jobs:
     name: CI required
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [backend, backend-windows, frontend, wheel-smoke, docker]
+    needs: [backend, backend-windows, frontend, wheel-smoke, docker, dependency-review]
     if: always()
     steps:
       - name: All upstream jobs must succeed
@@ -157,11 +172,16 @@ jobs:
           echo "backend-windows=${{ needs.backend-windows.result }}"
           echo "wheel-smoke=${{ needs.wheel-smoke.result }}"
           echo "docker=${{ needs.docker.result }}"
+          echo "dependency-review=${{ needs.dependency-review.result }}"
+          # dependency-review only runs on pull requests; skipped is expected
+          # on a push to master.
           if [ "${{ needs.backend.result }}" != "success" ] ||
              [ "${{ needs.backend-windows.result }}" != "success" ] ||
              [ "${{ needs.frontend.result }}" != "success" ] ||
              [ "${{ needs.wheel-smoke.result }}" != "success" ] ||
-             [ "${{ needs.docker.result }}" != "success" ]; then
+             [ "${{ needs.docker.result }}" != "success" ] ||
+             { [ "${{ needs.dependency-review.result }}" != "success" ] &&
+               [ "${{ needs.dependency-review.result }}" != "skipped" ]; }; then
             echo "::error::An upstream job failed or was cancelled"
             exit 1
           fi

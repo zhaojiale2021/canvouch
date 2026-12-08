@@ -92,6 +92,9 @@ docker run --rm -p 8000:8000 canvouch
 一致并跑测试，再把 wheel 发布到 PyPI、镜像发布到 GHCR，最后用生成的发布说明
 创建 GitHub Release（PyPI trusted publisher 需在仓库设置里配置一次）。
 
+wheel 不包含 `examples/`。只执行 `pip install canvouch[web]` 时项目列表为空：
+用网页版的手动上传模式，或把 `CANVOUCH_PROJECTS_DIR` 指向项目目录。
+
 ## 🌐 网页版
 
 ```bash

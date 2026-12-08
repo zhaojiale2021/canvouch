@@ -14,7 +14,8 @@ from pathlib import Path
 
 from crc_checker.config import RunConfig, apply_crc_config
 from crc_checker.core.models import CRCParams
-from crc_checker.crc.profiles import profile_key_from_hint
+from crc_checker.crc.profiles import (load_profiles, profile_hint_supported,
+                                      profile_key_from_hint)
 from crc_checker.dbc.models import ChannelProtectionMap, DBCProtectionMap
 from crc_checker.dbc.parser import (
     parse_all_dbc,
@@ -390,6 +391,8 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
         ("profiles", "E2E profiles applied"),
         ("dataid_lists", "Profile-2 DataIDLists applied"),
         ("dataid_list_dropped", "Profile 2/22 checksums dropped (no DataIDList)"),
+        ("profile_unsupported",
+         "Checksums dropped (unsupported E2E profile hint)"),
         ("range_overrides", "CRC range overrides applied"),
         ("skip", "CRC skip list removed"),
         ("auto_classify", "CRC auto-classify (DBC comments)"),
@@ -411,13 +414,19 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
 
     resolved_groups: list[ResolvedGroup] = []
     if collect_diagnostics:
+        merged_profiles = load_profiles(cfg.crc_profiles)
         present = {id(protection) for _, protection
                    in _iter_protection_groups(protection_map)}
         for channel, protection, had_checksum in before_config:
             if id(protection) not in present:
                 skip_reason = "skip list"
             elif had_checksum and protection.checksum_signal is None:
-                if (profile_key_from_hint(protection.e2e_profile) in ("p02", "p22")
+                if not profile_hint_supported(protection.crc_profile,
+                                              merged_profiles):
+                    skip_reason = (
+                        "checksum dropped (unsupported E2E profile: "
+                        f"{protection.crc_profile})")
+                elif (profile_key_from_hint(protection.e2e_profile) in ("p02", "p22")
                         and protection.dataid_list is None):
                     skip_reason = "checksum dropped (Profile 2/22: no DataIDList)"
                 else:

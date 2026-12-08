@@ -392,6 +392,7 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
 
     1. global params + range (the baseline for every group),
     2. E2E profiles (per-group algorithm/range/DataID layout),
+    2b. drop checksums whose hint names an unimplemented E2E profile,
     3. per-message DataIDLists (Profile 2),
     4. skip list (signals that only look protected),
     5. DBC-comment auto-classification,
@@ -406,11 +407,11 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     Returns:
         Counts per step, for verbose logging (keys: profiles, dataid_lists,
         dataid_list_dropped, range_overrides, skip, auto_classify, overrides,
-        message_profiles, rc_skip).
+        message_profiles, rc_skip, profile_unsupported).
     """
     counts = {"profiles": 0, "dataid_lists": 0, "dataid_list_dropped": 0,
               "range_overrides": 0, "skip": 0, "auto_classify": 0,
-              "overrides": 0, "message_profiles": 0, "rc_skip": 0}
+              "overrides": 0, "message_profiles": 0, "rc_skip": 0, "profile_unsupported": 0}
 
     crc_params = cfg.build_crc_params()
     if crc_params:
@@ -425,6 +426,13 @@ def apply_crc_config(cfg: "RunConfig", protection_map) -> dict[str, int]:
     if cfg.crc_profiles or cfg.crc_profile_by_width:
         counts["profiles"] = protection_map.apply_profiles(
             profiles, select_by_width=cfg.crc_profile_by_width)
+
+    # A hint that names an unimplemented profile ("Profile 9") must never be
+    # verified with the default/width-guessed layout. This runs even when no
+    # profile table is configured, because the hint may come from the DataID
+    # workbook remark column.
+    counts["profile_unsupported"] = (
+        protection_map.apply_unsupported_profile_skip(profiles))
 
     if cfg.crc_skip:
         counts["skip"] = protection_map.apply_skip(cfg.crc_skip)
