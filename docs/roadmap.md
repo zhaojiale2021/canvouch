@@ -1,6 +1,6 @@
 # CanVouch roadmap
 
-Last updated: 2026-11-23 · Current release: **v0.2.1** · Status: living document
+Last updated: 2026-12-08 · Current release: **v0.3.0** · Status: living document
 
 CanVouch already answers the core question — *does this captured trace match the
 protection the DBC promises?* — for a single project, from both the CLI and the
@@ -18,7 +18,7 @@ it, and compare runs over time.
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes | High |
 | Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), self-contained HTML with byte highlighting, RC trend charts, split reports (all parts announced) | High |
 | Web | Project mode, manual upload, sample traces, async jobs, cancel, token gate, upload caps, version panel | Medium |
-| Engineering | 453 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker image, PyPI/GHCR release | High |
+| Engineering | 705 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker image, PyPI/GHCR release | High |
 
 Known weak spots (from the 2026-11-20 review) are listed in
 [Open issues](#open-issues-not-fixed-in-this-pass) below.
