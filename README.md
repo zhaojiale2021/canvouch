@@ -60,6 +60,10 @@ canvouch explain -c examples/example/config.json
 # No DBC? Recover CRC position/algorithm (and implicit DataID) from a trace
 canvouch infer -t examples/example/trace/example.blf --min-frames 20
 
+# Have a DBC? Recover a runnable config (preset/profile/range/DataID per group)
+canvouch discover -c examples/example/config.json -t examples/example/trace/example.blf
+canvouch discover -d examples/example/dbc -t examples/example/trace/example.blf -o discovered.json
+
 # Recompute every checksum in a trace (ASC/BLF), or protect one payload
 canvouch recalc -c examples/example/config.json -t examples/example/trace/example.blf -o recalc.blf
 canvouch protect -c examples/example/config.json --id 0x100 --data "00 00 00 00 00 00 00 00"

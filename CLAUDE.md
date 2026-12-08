@@ -31,6 +31,8 @@ canvouch inspect path/to/file.dbc
 canvouch validate-config examples/example/config.json   # paths/diagnostics, no trace parsing
 canvouch explain -c examples/example/config.json        # resolved algorithm/range/DataID per group
 canvouch infer -t examples/example/trace/example.blf    # no-DBC CRC/counter/DataID inference
+canvouch discover -c examples/example/config.json -t examples/example/trace/example.blf
+canvouch discover -d examples/example/dbc -t examples/example/trace/example.blf -o discovered.json
 canvouch protect -c examples/example/config.json --id 0x100 --data "00 00 00 00 00 00 00 00"
 canvouch recalc -c examples/example/config.json -t examples/example/trace/example.blf -o recalc.blf
 canvouch run -c examples/example/config.json -v
@@ -101,6 +103,11 @@ consumes `verify/` models only.
   rules. 8-bit CRCs leave the DataID underdetermined and are reported as
   ambiguous. No numpy/galois dependency. `crc/steps.py` provides the
   per-byte CRC register trace used by the web E2E lab.
+- **`crc_checker/discover.py`** — DBC-aware `canvouch discover`: builds the same
+  protection map as `run`, scores presets/E2E profiles/ranges per group with
+  the real `CRCVerifier`, ranks by frame match rate, and writes a runnable
+  config plus a DataID sidecar. Groups below the confidence thresholds go into
+  `crc.skip` instead of being guessed.
 - **`crc_checker/config_check.py`** — `canvouch validate-config` diagnostics:
   resolves configured paths, checks workbook sheets/named mappings/output
   directories, never parses a trace.

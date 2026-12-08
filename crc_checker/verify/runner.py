@@ -95,7 +95,7 @@ def _range_text(crc_range) -> str:
     return crc_range.mode
 
 
-def _iter_protection_groups(protection_map):
+def iter_protection_groups(protection_map):
     """Yield ``(channel, MessageProtection)`` for single and per-channel maps."""
     if isinstance(protection_map, ChannelProtectionMap):
         for channel, pm in protection_map.channel_entries():
@@ -382,7 +382,7 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
     # signal, and the resolved-config view must still be able to name them.
     before_config = [
         (channel, protection, protection.checksum_signal is not None)
-        for channel, protection in _iter_protection_groups(protection_map)
+        for channel, protection in iter_protection_groups(protection_map)
     ] if collect_diagnostics else []
 
     counts = apply_crc_config(cfg, protection_map)
@@ -416,7 +416,7 @@ def build_protection_map(  # pylint: disable=too-many-locals,too-many-branches,t
     if collect_diagnostics:
         merged_profiles = load_profiles(cfg.crc_profiles)
         present = {id(protection) for _, protection
-                   in _iter_protection_groups(protection_map)}
+                   in iter_protection_groups(protection_map)}
         for channel, protection, had_checksum in before_config:
             if id(protection) not in present:
                 skip_reason = "skip list"
