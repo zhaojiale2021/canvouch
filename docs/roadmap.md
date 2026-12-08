@@ -18,7 +18,7 @@ it, and compare runs over time.
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes | High |
 | Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), self-contained HTML with byte highlighting, RC trend charts, split reports (all parts announced) | High |
 | Web | Project mode, manual upload, sample traces, async jobs, cancel, token gate, upload caps, version panel | Medium |
-| Engineering | 705 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker image, PyPI/GHCR release | High |
+| Engineering | 705 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PyPI/GHCR release with automatic GitHub Release | High |
 
 Known weak spots (from the 2026-11-20 review) are listed in
 [Open issues](#open-issues-not-fixed-in-this-pass) below.
@@ -177,25 +177,18 @@ Ranked by risk. Each is a candidate GitHub issue.
    full payload is retained in the run store. Add caps at serialisation time and
    bound `RunOutcome.payload`.
 3. **Web manual mode cannot express custom/advanced CRC config (Medium).**
-4. **Release workflow does not create a GitHub Release (Medium).** The release
-   badge and `pyproject.toml` changelog link point at `/releases`; tags only
-   publish PyPI/GHCR. Also check `frontend/package.json` version against
-   `crc_checker.__version__`.
-5. **Docker uses Python 3.14, which CI does not test (Medium).** Pin the image
-   to a tested interpreter or extend the matrix, and add a Docker build smoke
-   job.
-6. **Wheels ship no `examples/` (Low-Medium).** `pip install canvouch[web]`
+4. **Wheels ship no `examples/` (Low-Medium).** `pip install canvouch[web]`
    starts with an empty project list; package the example or document manual
    mode for pip installs.
-7. **Fuzzy DataID matching can copy a sibling instance's DataID (Low-Medium).**
+5. **Fuzzy DataID matching can copy a sibling instance's DataID (Low-Medium).**
    Improve the sibling guard and report a missing entry instead of guessing.
-8. **`parse_sum_byte_range` widens on unrelated byte mentions (Low).** Limit
+6. **`parse_sum_byte_range` widens on unrelated byte mentions (Low).** Limit
    the range to the contiguous list before any "checksum lives in" phrase.
-9. **Unsupported E2E profile numbers still fall through to generic CRC (Low).**
+7. **Unsupported E2E profile numbers still fall through to generic CRC (Low).**
    Prefer an explicit "unsupported profile" skip over a plausible wrong CRC.
-10. **Dependency audits are scheduled, not PR gates (Low).**
-11. **Pre-push hook has no POSIX installer (Low).**
-12. **`gen-config` defaults to an unverified preset (Low).** It warns
+8. **Dependency audits are scheduled, not PR gates (Low).**
+9. **Pre-push hook has no POSIX installer (Low).**
+10. **`gen-config` defaults to an unverified preset (Low).** It warns
     immediately on every generated starter.
 
 ## Non-goals

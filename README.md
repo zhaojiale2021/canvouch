@@ -106,9 +106,10 @@ docker run --rm -p 8000:8000 canvouch
 
 The image bundles the synthetic example project and serves the web UI on port
 8000. Pushing a `v*` tag runs `release.yml`, which verifies the tag against
-`crc_checker.__version__`, runs the test suite, and publishes the wheel to PyPI
-and the image to GHCR (the PyPI trusted publisher must be configured once in
-the repository settings).
+`crc_checker.__version__` and `frontend/package.json`, runs the test suite,
+publishes the wheel to PyPI and the image to GHCR, then creates the GitHub
+Release with generated notes (the PyPI trusted publisher must be configured once
+in the repository settings).
 
 ## 🌐 Web version
 

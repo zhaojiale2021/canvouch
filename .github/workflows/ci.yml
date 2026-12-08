@@ -120,13 +120,35 @@ jobs:
           exit 1
         fi
 
+  docker:
+    # The image must build on the interpreter the backend matrix tests.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7
+    - uses: docker/setup-buildx-action@v4
+    - name: Build image
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        push: false
+        load: true
+        tags: canvouch:ci
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+    - name: Smoke test the image
+      run: |
+        docker run --rm canvouch:ci python -m cli.main --version
+        docker run --rm canvouch:ci canvouch run \
+          -c /app/examples/example/config.json --fail-on-failure
+
   # Stable required-check name for the branch ruleset; adding matrix entries
   # or renaming jobs never requires touching the ruleset again.
   gate:
     name: CI required
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [backend, backend-windows, frontend, wheel-smoke]
+    needs: [backend, backend-windows, frontend, wheel-smoke, docker]
     if: always()
     steps:
       - name: All upstream jobs must succeed
@@ -134,10 +156,12 @@ jobs:
           echo "backend=${{ needs.backend.result }}"
           echo "backend-windows=${{ needs.backend-windows.result }}"
           echo "wheel-smoke=${{ needs.wheel-smoke.result }}"
+          echo "docker=${{ needs.docker.result }}"
           if [ "${{ needs.backend.result }}" != "success" ] ||
              [ "${{ needs.backend-windows.result }}" != "success" ] ||
              [ "${{ needs.frontend.result }}" != "success" ] ||
-             [ "${{ needs.wheel-smoke.result }}" != "success" ]; then
+             [ "${{ needs.wheel-smoke.result }}" != "success" ] ||
+             [ "${{ needs.docker.result }}" != "success" ]; then
             echo "::error::An upstream job failed or was cancelled"
             exit 1
           fi

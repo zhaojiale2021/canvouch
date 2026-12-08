@@ -27,13 +27,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -e .
-      - name: Tag must match the package version
+      - name: Tag, package and frontend versions must match
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           VERSION=$(python -c "import crc_checker; print(crc_checker.__version__)")
-          echo "tag=$TAG package=$VERSION"
+          FRONTEND=$(python -c "import json; print(json.load(open('frontend/package.json', encoding='utf-8'))['version'])")
+          echo "tag=$TAG package=$VERSION frontend=$FRONTEND"
           if [ "$TAG" != "$VERSION" ]; then
             echo "::error::tag $GITHUB_REF_NAME does not match crc_checker.__version__ ($VERSION)"
+            exit 1
+          fi
+          if [ "$FRONTEND" != "$VERSION" ]; then
+            echo "::error::frontend/package.json version ($FRONTEND) does not match crc_checker.__version__ ($VERSION)"
             exit 1
           fi
       - name: Lint and test before publishing
@@ -100,3 +105,25 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.ref_name }}
+
+  release:
+    # Run last so a GitHub Release only exists for a fully published version.
+    needs: [publish, docker]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::notice::GitHub Release $GITHUB_REF_NAME already exists; leaving it unchanged."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --title "CanVouch $GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag

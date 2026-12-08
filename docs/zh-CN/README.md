@@ -88,8 +88,9 @@ docker run --rm -p 8000:8000 canvouch
 ```
 
 镜像内置合成的示例项目并在 8000 端口提供网页版。推送 `v*` tag 会触发
-`release.yml`：先校验 tag 与 `crc_checker.__version__` 一致并跑测试，再把 wheel
-发布到 PyPI、镜像发布到 GHCR（PyPI trusted publisher 需在仓库设置里配置一次）。
+`release.yml`：先校验 tag 与 `crc_checker.__version__`、`frontend/package.json`
+一致并跑测试，再把 wheel 发布到 PyPI、镜像发布到 GHCR，最后用生成的发布说明
+创建 GitHub Release（PyPI trusted publisher 需在仓库设置里配置一次）。
 
 ## 🌐 网页版
 
