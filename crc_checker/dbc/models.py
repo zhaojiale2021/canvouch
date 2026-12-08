@@ -49,6 +49,12 @@ class MessageProtection:  # pylint: disable=too-many-instance-attributes
     frame_protection_count: int = 1                            # How many protection groups
     rc_max_valid: int | None = None                            # Max RC before wrap
     rc_max_delta: int | None = None                            # Max accepted counter jump
+    # A silence longer than this (seconds) starts a new counter baseline
+    # instead of reporting a sequence error (late join / bus-off recovery).
+    rc_resync_after_s: float | None = None
+    # A silence longer than this many observed message periods also starts a
+    # new baseline; None disables cycle-time awareness.
+    rc_cycle_gap_factor: float | None = None
     # (byte offset, mask, value): skip counter verification when
     # ``(data[offset] & mask) == value``. Protocol companion frames repeat the
     # previous counter (e.g. CanTSyn FUP repeats the SYNC sequence counter),
@@ -146,10 +152,12 @@ class ProtectionMapOps:  # pylint: disable=protected-access
         """Drop protection groups listed in the skip config."""
         return sum(pm._apply_skip(entries) for pm in self._maps())
 
-    def apply_rc_config(self, max_valid=None, max_delta=None):
-        """Apply rolling-counter validity/delta limits."""
+    def apply_rc_config(self, max_valid=None, max_delta=None,
+                        resync_after_s=None, cycle_gap_factor=None):
+        """Apply global rolling-counter limits to every protection group."""
         for pm in self._maps():
-            pm._apply_rc_config(max_valid, max_delta)
+            pm._apply_rc_config(max_valid, max_delta, resync_after_s,
+                                cycle_gap_factor)
 
     def apply_rc_skip(self, overrides: dict) -> int:
         """Apply per-message rolling-counter skip gates."""
@@ -815,64 +823,22 @@ class DBCProtectionMap(ProtectionMapOps):
         return removed
 
     def _apply_rc_config(self, max_valid: int | None = None,
-                         max_delta: int | None = None):
-        """Apply the legacy global RC limits.
+                         max_delta: int | None = None,
+                         resync_after_s: float | None = None,
+                         cycle_gap_factor: float | None = None):
+        """Apply the legacy global RC limits (see :mod:`crc_checker.dbc.rc_ops`)."""
+        # pylint: disable=import-outside-toplevel
+        from crc_checker.dbc.rc_ops import apply_rc_config
 
-        ``max_valid`` only applies to groups without a profile (profiles own
-        their counter semantics, e.g. P01 0..14). ``max_delta`` applies to any
-        group whose profile did not set ``max_delta_counter`` explicitly.
-        """
-        for prot_list in self.messages.values():
-            for prot in prot_list:
-                if max_valid is not None and not prot.e2e_profile:
-                    prot.rc_max_valid = max_valid
-                if max_delta is not None and prot.rc_max_delta is None:
-                    prot.rc_max_delta = max_delta
+        apply_rc_config(self.messages, max_valid, max_delta, resync_after_s,
+                        cycle_gap_factor)
 
     def _apply_rc_skip(self, overrides: dict) -> int:
-        """Assign per-message rolling-counter skip gates.
+        """Assign per-message RC skip gates (see :mod:`crc_checker.dbc.rc_ops`)."""
+        # pylint: disable=import-outside-toplevel
+        from crc_checker.dbc.rc_ops import apply_rc_skip
 
-        Protocol companion frames sometimes repeat the previous counter
-        instead of incrementing (CanTSyn FUP repeats the SYNC sequence
-        counter). A gate skips continuity checking when
-        ``(data[offset] & mask) == value``, leaving the counter series and the
-        preceding SYNC state untouched.
-
-        Keys may be frame IDs (``"0x400"``/1024), frame names
-        (``"CCU_TimeSync"``) or rolling-counter signal names
-        (``"SYNC_FC_Sequencecnt"``, most specific first); values are parsed
-        ``(byte, mask, value)`` tuples.
-
-        Returns:
-            Number of groups that received a gate.
-        """
-        by_id: dict[int, tuple[int, int, int]] = {}
-        by_name: dict[str, tuple[int, int, int]] = {}
-        for key, gate in (overrides or {}).items():
-            if isinstance(key, int):
-                by_id[key] = gate
-                continue
-            key_str = str(key)
-            try:
-                by_id[int(key_str, 0)] = gate
-            except ValueError:
-                by_name[key_str] = gate
-
-        applied = 0
-        for prot_list in self.messages.values():
-            for prot in prot_list:
-                if prot.rolling_counter_signal is None:
-                    continue
-                gate = by_name.get(prot.rolling_counter_signal.name)
-                if gate is None and prot.frame_name:
-                    gate = by_name.get(prot.frame_name)
-                if gate is None:
-                    gate = by_id.get(prot.frame_id)
-                if gate is None:
-                    continue
-                prot.rc_skip_when = gate
-                applied += 1
-        return applied
+        return apply_rc_skip(self.messages, overrides)
 
     def merge(self, other: "DBCProtectionMap") -> int:
         """Merge another DBCProtectionMap into this one.

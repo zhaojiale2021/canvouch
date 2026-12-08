@@ -264,7 +264,9 @@ main sections:
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
 | | `start_byte` / `end_byte` | Range for `custom_range` (`-1` = end of payload) |
 | `rc` | `max_valid` | Max valid counter value before wrap (null = auto) |
-| | `max_delta` | Max accepted counter jump; `1` = strict, `>1` reports small gaps as `OkSomeLost` |
+| | `max_gap` | Missing frames tolerated per step (default `1`, `0` = strict); a dropped frame is `OkSomeLost`, not a failure |
+| | `max_delta` | Legacy explicit jump limit (delta = missing + 1); overrides `max_gap`, mutually exclusive |
+| | `resync_after_s` / `cycle_gap_factor` | Silence longer than N seconds / N observed message periods starts a new counter baseline (late join, bus-off) |
 | | `skip_when` | Per-message RC skip gate `[byte, mask, value]` for companion frames that repeat the counter (e.g. CanTSyn FUP) |
 | `dataid` | `json` / `xlsx` | Preprocessed JSON (fast) or Excel workbook |
 | | `mapping` / `mapping_file` | DataID column layout |

@@ -462,11 +462,26 @@
           "minimum": 0,
           "description": "Largest valid counter value before wrap; null = 2^length - 1."
         },
+        "max_gap": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 1,
+          "description": "Missing frames tolerated per counter step; 0 = strict, 1 = one dropped frame is OkSomeLost instead of a failure. Cannot be combined with max_delta."
+        },
         "max_delta": {
           "type": "integer",
           "minimum": 1,
-          "default": 1,
-          "description": "Largest accepted counter jump; 1 = strict, >1 reports small gaps as OkSomeLost."
+          "description": "Legacy explicit jump limit (delta = missing frames + 1); overrides max_gap and cannot be combined with it."
+        },
+        "resync_after_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Silence longer than this many seconds starts a new counter baseline instead of a sequence error (late join / bus-off recovery)."
+        },
+        "cycle_gap_factor": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Silence longer than this many observed message periods also starts a new baseline; None disables cycle-time awareness."
         },
         "skip_when": {
           "type": "object",

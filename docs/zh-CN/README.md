@@ -129,7 +129,7 @@ wheel 不包含 `examples/`。只执行 `pip install canvouch[web]` 时项目列
 | **CI 门禁** | `--fail-on-failure` / `--min-pass-rate`；帧上限截断一定会提示 |
 | **DataID 表** | `.xlsx`、旧版 `.xls` 与预处理 JSON；列布局由 YAML 命名映射提供 |
 | **结果可复现** | CLI 与网页版共用同一个 runner（`crc_checker/verify/runner.py`） |
-| **E2E 状态模型** | CRC/计数器 verdict 带 `Ok` / `OkSomeLost` / `Repeated` / `WrongSequence` / `CrcError` / `DataIdError` / `DataLengthError`，支持 `rc.max_delta` |
+| **E2E 状态模型** | CRC/计数器 verdict 带 `Ok` / `OkSomeLost` / `Repeated` / `WrongSequence` / `CrcError` / `DataIdError` / `DataLengthError`，支持 `rc.max_gap` / `rc.max_delta` 与超时重同步 |
 | **保护 / 重算** | `canvouch protect` 计算单帧 checksum；`canvouch recalc` 重写 ASC/BLF 中所有受保护帧的 CRC（支持原地覆盖） |
 | **Web E2E 实验室** | Profile 画廊、可编辑字节网格、protect/verify、CRC 逐步寄存器视图，全部走后端 Python 引擎 |
 
@@ -232,7 +232,9 @@ rolling_counter:
 | | `checksum_pattern(s)` / `rc_pattern(s)` | 正则覆盖 |
 | `filter` | `frame_ids` / `max_frames` | CAN ID 过滤；帧上限（`0` = 不限，默认 6000） |
 | `rc` | `max_valid` | 计数器最大值（默认 `2^位数 - 1`） |
-| | `max_delta` | 允许的计数跳变；`1` 为严格，`>1` 将小间隔记为 `OkSomeLost` |
+| | `max_gap` | 每步允许的丢帧数（默认 `1`，`0` 为严格）；丢一帧记为 `OkSomeLost` 而不是失败 |
+| | `max_delta` | 旧版显式跳变上限（delta = 丢帧数 + 1）；优先于 `max_gap`，二者互斥 |
+| | `resync_after_s` / `cycle_gap_factor` | 静默超过 N 秒 / N 个实测报文周期后，以当前值为新基线（晚加入、bus-off 恢复） |
 | | `skip_when` | 按报文跳过计数器连续性检查 `[byte, mask, value]`，用于重复计数器的伴随帧（如 CanTSyn FUP） |
 | `output` | `format` / `file` / `only_failures` | `table`、`html` 或 `json`、输出路径、只写失败帧 |
 | | `max_report_sections` | 报告帧段上限（默认 30000，0 = 不限） |

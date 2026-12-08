@@ -39,11 +39,17 @@ class RollingCounterVerifier(ProtectionAlgorithm):
         self._series_meta: dict[tuple[int, int, str], dict] = {}
         # key -> open error episode (first verdict + repeat count)
         self._open_fail: dict[tuple[int, int, str], dict] = {}
+        # key -> last accepted timestamp / observed message period, used by the
+        # resync thresholds for late joins and bus-off recovery.
+        self._last_ts: dict[tuple[int, int, str], float] = {}
+        self._period: dict[tuple[int, int, str], float] = {}
 
     def reset(self):
         """Clear all accumulated RC state."""
         self._state.clear()
         self._first_seen.clear()
+        self._last_ts.clear()
+        self._period.clear()
         self._reset_run()
 
     def reset_series(self):
@@ -76,6 +82,22 @@ class RollingCounterVerifier(ProtectionAlgorithm):
     def _category(detail: str) -> str:
         """Short verdict category ("STALE"/"RESET"/"INVALID"/"SKIP") from detail."""
         return detail.split(":", 1)[0] if detail else ""
+
+    def _resync_reason(self, protection: MessageProtection,
+                       key: tuple[int, int, str], delta_t: float | None) -> str:
+        """Why a long silence should start a new baseline ("" = no resync)."""
+        if delta_t is None or delta_t <= 0:
+            return ""
+        threshold = protection.rc_resync_after_s
+        if threshold is not None and delta_t > threshold:
+            return (f"gap of {delta_t:.3f}s exceeds "
+                    f"resync_after_s={threshold:g}s")
+        factor = protection.rc_cycle_gap_factor
+        period = self._period.get(key)
+        if factor is not None and period is not None and delta_t > factor * period:
+            return (f"gap of {delta_t:.3f}s exceeds {factor:g} x "
+                    f"{period:.3f}s message cycle")
+        return ""
 
     def verify(self, frame: CanFrame, protection: MessageProtection) -> VerifyVerdict | None:  # pylint: disable=too-many-locals,too-many-branches,too-many-statements,too-many-return-statements
         """Verify rolling counter for a frame."""
@@ -120,6 +142,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
         if key not in self._first_seen:
             self._first_seen[key] = True
             self._state[key] = actual_value
+            self._last_ts[key] = frame.timestamp
             valid_note = f" (valid range: 0-{max_valid})" if max_valid < bit_max else ""
             is_pass = actual_value <= max_valid
             if is_pass:
@@ -160,6 +183,45 @@ class RollingCounterVerifier(ProtectionAlgorithm):
             return verdict
 
         prev_value = self._state[key]
+        prev_ts = self._last_ts.get(key)
+        delta_t = (frame.timestamp - prev_ts) if prev_ts is not None else None
+        resync = self._resync_reason(protection, key, delta_t)
+        if delta_t is not None and delta_t > 0:
+            # Exponentially weighted message period; only used for the
+            # optional cycle-time-aware resync threshold.
+            period = self._period.get(key)
+            self._period[key] = (delta_t if period is None
+                                 else 0.8 * period + 0.2 * delta_t)
+        self._last_ts[key] = frame.timestamp
+        if resync:
+            # Late join / bus-off recovery: the counter may legitimately start
+            # anywhere. Take the observed value as the new baseline instead of
+            # reporting a sequence error.
+            self._state[key] = actual_value
+            detail = f"RESYNC: {resync}; baseline set to {actual_value}"
+            self._series.setdefault(key, []).append(
+                (frame.timestamp, actual_value, True, ""))
+            verdict = VerifyVerdict(
+                frame_id=frame.arbitration_id,
+                timestamp=frame.timestamp,
+                algorithm=self.algorithm_type,
+                signal_name=rc_signal.name,
+                expected_value=actual_value,
+                actual_value=actual_value,
+                is_pass=True,
+                detail=detail,
+                start_bit=rc_signal.start_bit,
+                length=rc_signal.length,
+                byte_order=rc_signal.byte_order,
+                dataid=protection.dataid,
+                dataid_name=protection.dataid_name,
+                dataid_profile=protection.crc_profile,
+                e2e_status="Ok",
+                channel=frame.channel,
+            )
+            episode = self._open_fail.pop(key, None)
+            return [episode["verdict"], verdict] if episode else verdict
+
         expected_value = (prev_value + 1) if prev_value < max_valid else 0
         span = max_valid + 1
         delta = (actual_value - prev_value) % span
@@ -187,21 +249,31 @@ class RollingCounterVerifier(ProtectionAlgorithm):
             # frame (FFFFFFFE -> 0) is a two-step gap, not an unexpected reset.
             is_pass = True
             detail = (f"LOST: counter jumped from {prev_value} to {actual_value} "
-                      f"(gap of {delta}, allowed max_delta {max_delta})")
+                      f"(gap of {delta}, allowed max_gap {max_delta - 1})")
             e2e_status = "OkSomeLost"
         elif actual_value == 0 and prev_value != max_valid:
             lost = (delta - 1) % span
-            if lost <= max_delta:
-                # A wrap preceded by a lost frame (e.g. 13 -> 0 with max 14
-                # drops the 14) is a sequence gap, not a reset.
+            if lost <= max_delta - 1:
+                # A wrap preceded by lost frames within the tolerance (e.g.
+                # 13 -> 0 with max 14 drops the 14) is a sequence gap, not a
+                # reset: it is reported as OkSomeLost, not a failure.
+                is_pass = True
+                detail = (f"LOST: counter wrapped from {prev_value} to 0 "
+                          f"(gap of {delta}, allowed max_gap {max_delta - 1})")
+                e2e_status = "OkSomeLost"
+            elif lost <= max_delta:
+                # One missing frame beyond the tolerance: still a sequence
+                # gap (SKIP), not an unexpected reset.
+                is_pass = False
                 detail = (f"SKIP: counter jumped from {prev_value} to "
                           f"{actual_value} (gap of {delta}, expected "
                           f"{expected_value})")
+                e2e_status = "WrongSequence"
             else:
+                is_pass = False
                 detail = (f"RESET: counter wrapped to 0 unexpectedly "
                           f"(previous was {prev_value}, expected {expected_value})")
-            is_pass = False
-            e2e_status = "WrongSequence"
+                e2e_status = "WrongSequence"
         else:
             is_pass = False
             gap = (actual_value - prev_value - 1) % span  # pylint: disable=superfluous-parens

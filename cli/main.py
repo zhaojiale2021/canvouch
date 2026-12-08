@@ -43,6 +43,7 @@ class GroupedCommand(click.Command):
             "checksum_pattern", "rc_pattern", "patterns_file", "byte_swap",
             "auto_classify", "profile_by_width", "overrides", "profiles",
             "skip", "rc_max_valid",
+            "rc_max_gap", "rc_resync_after_s", "rc_cycle_gap_factor",
         }),
         ("DataID", {
             "dataid_xlsx", "dataid_sheet", "dataid_mapping", "dataid_json",
@@ -252,6 +253,15 @@ cli.add_command(protect_cmd)
               help="Comma-separated frame ids/names or signals to leave unverified")
 @click.option("--rc-max-valid", type=int, default=None,
               help="Maximum valid rolling-counter value (default: 2^bits - 1)")
+@click.option("--rc-max-gap", type=click.IntRange(min=0), default=1,
+              show_default=True,
+              help="Missing counter steps tolerated as OkSomeLost")
+@click.option("--rc-resync-after-s", type=click.FloatRange(min=0, min_open=True),
+              default=None,
+              help="Silence longer than this (seconds) starts a new RC baseline")
+@click.option("--rc-cycle-gap-factor", type=click.FloatRange(min=0, min_open=True),
+              default=None,
+              help="Silence longer than N observed message periods resyncs")
 @click.option("--dataid-xlsx", default=None, type=click.Path(exists=True),
               help="Excel file with DataID mappings for E2E CRC calculation")
 @click.option("--dataid-json", default=None, type=click.Path(),
@@ -322,7 +332,8 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
            range_mode, range_start, range_end,
            checksum_pattern, rc_pattern, patterns_file,
            byte_swap, auto_classify, profile_by_width, overrides, profiles,
-           skip, rc_max_valid,
+           skip, rc_max_valid, rc_max_gap, rc_resync_after_s,
+           rc_cycle_gap_factor,
            dataid_xlsx, dataid_json, dataid_sheet, dataid_mapping,
            dataid_mapping_file, dataid_position, dataid_byte_order, dataid_default,
            dbc_merge, frame_ids, output_fmt, output_file,
@@ -397,6 +408,9 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
     cfg.crc_profiles = _parse_json_object(profiles, "--profiles") or {}
     cfg.crc_skip = _parse_names(skip)
     cfg.rc_max_valid = rc_max_valid
+    cfg.rc_max_gap = rc_max_gap
+    cfg.rc_resync_after_s = rc_resync_after_s
+    cfg.rc_cycle_gap_factor = rc_cycle_gap_factor
     cfg.range_mode = range_mode or "exclude_crc"
     cfg.range_start = range_start if range_start is not None else 0
     cfg.range_end = range_end if range_end is not None else -1
