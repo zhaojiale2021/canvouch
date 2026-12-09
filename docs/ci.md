@@ -71,7 +71,7 @@ the first tag that contains this action; pin to that tag or newer.
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: zhaojiale2021/canvouch/.github/actions/verify@v0.4.0
+- uses: zhaojiale2021/canvouch/.github/actions/verify@v0.5.0
   with:
     config: path/to/config.json
     report-path: path/to/report.html   # the config's output.file
@@ -91,7 +91,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v7
-  - uses: zhaojiale2021/canvouch/.github/actions/verify@v0.4.0
+  - uses: zhaojiale2021/canvouch/.github/actions/verify@v0.5.0
     with:
       config: config.json
       sarif: canvouch.sarif
