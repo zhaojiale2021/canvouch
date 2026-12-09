@@ -24,7 +24,7 @@ pylint $(git ls-files '*.py')                     # must stay at 10.00/10
 cd frontend && npm run lint                       # eslint + prettier (CI gate)
 cd frontend && npm test                           # node --test
 cd frontend && npm run test:component             # vitest component smoke tests
-cd frontend && npm run build                      # rebuild committed frontend/dist
+cd frontend && npm run build                      # rebuild committed webapp/static/dist
 
 canvouch presets
 canvouch inspect path/to/file.dbc
@@ -139,7 +139,7 @@ consumes `verify/` models only.
 
 ### Web version
 
-`webapp/` (FastAPI) + `frontend/` (Vue 3 + Element Plus; `frontend/dist` is
+`webapp/` (FastAPI) + `frontend/` (Vue 3 + Element Plus; `webapp/static/dist` is
 committed). `webapp/catalog.py` scans `projects/` (or `CANVOUCH_PROJECTS_DIR`,
 falling back to `examples/`) and exposes project **ids** only — the browser never
 sends paths. `webapp/service.py` bridges the shared runner to the web and caches
@@ -182,8 +182,8 @@ kept as compatibility aliases; new code and docs use `canvouch` and
 
 ## Configuration reference
 
-See `crc_checker/config.py` (`CONFIG_SCHEMA_DOC`) and
-[README.md](README.md#configuration) for the full JSON schema.
+See [config.schema.json](config.schema.json) for the JSON schema and
+[README.md](README.md#configuration) for a configuration overview.
 
 ## Testing
 

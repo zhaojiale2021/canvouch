@@ -35,6 +35,7 @@ class VerifyVerdict:  # pylint: disable=too-many-instance-attributes
     # offending header field, so the report highlights the header byte rather
     # than painting the (correct) CRC bytes red.
     failure_field: tuple[int, int] | None = None
+    protection_group_id: int | None = field(default=None, repr=False, compare=False)
 
     def __str__(self) -> str:
         status = "PASS" if self.is_pass else "FAIL"

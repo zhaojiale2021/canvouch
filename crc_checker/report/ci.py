@@ -5,9 +5,8 @@ baseline diff all consume verification reports directly, so they cannot drift
 from the HTML/JSON renderers about what failed.
 """
 
-# ``SignalResult`` intentionally mirrors the CLI's ``SignalSummary`` fields;
-# they aggregate the same verdicts for different consumers, and the similarity
-# is structural, not shared logic.
+# SignalResult and the CLI summary share only folded-sample accounting.
+# Their grouping keys and first-failure rules are consumer-specific.
 # pylint: disable=duplicate-code
 
 from __future__ import annotations
@@ -15,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import xml.etree.ElementTree as ET
+
+from crc_checker.report.summary import verdict_sample_counts
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 TOOL_NAME = "CanVouch"
@@ -76,11 +77,11 @@ def signal_results(reports) -> list[SignalResult]:
                     channel=verdict.channel, signal_name=verdict.signal_name,
                     algorithm=verdict.algorithm)
                 results[key] = row
-            samples = max(1, getattr(verdict, "repeat_count", 1))
+            samples, failed_samples = verdict_sample_counts(verdict)
             row.total += samples
-            if verdict.is_pass:
+            if not failed_samples:
                 continue
-            row.failed += samples
+            row.failed += failed_samples
             if not row.first_failure:
                 row.first_failure = verdict.detail or "check failed"
                 row.first_timestamp = verdict.timestamp
@@ -171,11 +172,12 @@ def build_sarif(reports) -> dict:
 
 @dataclass
 class BaselineDiff:
-    """New and fixed failures between two JSON documents."""
+    """New, fixed, unchanged and unobservable baseline failures."""
 
     new: set[tuple] = field(default_factory=set)
     fixed: set[tuple] = field(default_factory=set)
     unchanged: set[tuple] = field(default_factory=set)
+    unobserved: set[tuple] = field(default_factory=set)
 
     @property
     def has_new(self) -> bool:
@@ -185,7 +187,8 @@ class BaselineDiff:
     def describe(self) -> str:
         """One-line human summary for the CLI."""
         return (f"Baseline: {len(self.new)} new failure(s), "
-                f"{len(self.fixed)} fixed, {len(self.unchanged)} unchanged")
+                f"{len(self.fixed)} fixed, {len(self.unchanged)} unchanged, "
+                f"{len(self.unobserved)} unobserved")
 
 
 def failing_keys(document: dict) -> set[tuple]:
@@ -213,9 +216,24 @@ def failing_keys(document: dict) -> set[tuple]:
 
 
 def compare_baseline(current: dict, baseline: dict) -> BaselineDiff:
-    """Failures present now but not in the baseline are the only new ones."""
+    """Only call a failure fixed when a complete current run observed it passing."""
     current_keys = failing_keys(current)
     baseline_keys = failing_keys(baseline)
+    passed = set()
+    incomplete_traces = set()
+    for report in current.get("reports", []):
+        trace = Path(str(report.get("trace") or report.get("trace_path") or "")).name
+        summary = report.get("summary", {})
+        if (summary.get("frames_truncated", False)
+                or summary.get("dlc_mismatch_skipped", 0)):
+            incomplete_traces.add(trace)
+        for verdict in report.get("verdicts", []):
+            if verdict.get("passed") is True:
+                passed.add((trace, verdict.get("frame_id"), verdict.get("channel"),
+                            verdict.get("signal_name"), verdict.get("algorithm")))
+    candidates = baseline_keys - current_keys
+    fixed = {key for key in candidates
+             if key in passed and key[0] not in incomplete_traces}
     return BaselineDiff(new=current_keys - baseline_keys,
-                        fixed=baseline_keys - current_keys,
-                        unchanged=current_keys & baseline_keys)
+                        fixed=fixed, unchanged=current_keys & baseline_keys,
+                        unobserved=candidates - fixed)

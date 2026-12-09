@@ -70,6 +70,12 @@ python -m cli.main run -c examples/example/config_bad.json -v
 `canvouch validate-config` 不解析 trace，只检查路径、工作表、列映射和输出目录；
 `canvouch explain`（或 `inspect --config`）会打印每个保护组实际使用的算法、
 E2E profile、CRC 范围、DataID 值/来源和计数器上限。
+`canvouch discover` 的多个候选若无法唯一识别，或生成配置的键发生冲突，
+会将对应保护组列入 `crc.skip`；使用前必须人工确认。
+CI 可用 `--min-coverage`、`--min-protected-id-coverage` 和
+`--min-signal-coverage` 启用逐通道帧、受保护 ID 及实际信号校验覆盖门禁，
+具体口径与基线规则见
+[CI 文档](../ci.md)。
 
 ```bash
 canvouch run -c examples/example/config.json --fail-on-failure
@@ -106,7 +112,7 @@ wheel 不包含 `examples/`。只执行 `pip install canvouch[web]` 时项目列
 再在页面上填写算法、CRC 范围、DataID 布局、帧过滤等配置。项目详情里的示例 trace
 可以直接点选校验，不需要先下载再上传。浏览器只提交项目 id 或上传文件，路径始终在
 服务端解析。项目从 `projects/` 扫描（不存在时用 `examples/`，可用
-`CANVOUCH_PROJECTS_DIR` 覆盖）。Vue 前端产物 `frontend/dist` 已提交，部署机
+`CANVOUCH_PROJECTS_DIR` 覆盖）。Vue 前端产物 `webapp/static/dist` 已提交，部署机
 无需 Node。启动脚本默认仅监听 `127.0.0.1`；可传入 host 参数或设置 `CANVOUCH_WEB_HOST`
 显式开放局域网访问。网页版默认没有认证；设置 `CANVOUCH_API_TOKEN` 后所有
 `/api/*` 请求都必须带 `X-API-Token`（或 `Authorization: Bearer`），页面在版本弹窗里
@@ -159,8 +165,8 @@ Profile 布局与已知答案向量对照了以下独立实现；未内嵌其代
 | --- | --- | --- |
 | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) | Python + C，MIT | P01/P02/P04/P05/P06/P07/P11 的参考向量与 protect/check 布局 |
 | [handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) | Rust，MIT OR Apache-2.0 | P08/P22 参考向量与 E2E 状态语义的二次对照 |
-| [isaac-fraser-work/e2e-analyzer](https://github.com/isaac-fraser-work/e2e-analyzer) | Python，MIT | 规划中的无 DBC E2E 参数推断流程参考 |
-| [CedricWangRS/E2ELab](https://github.com/CedricWangRS/E2ELab) | HTML/JS，MIT | 规划的位级 PDU 实验室 UI 参考（其 profile 元数据不作为算法依据） |
+| [isaac-fraser-work/e2e-analyzer](https://github.com/isaac-fraser-work/e2e-analyzer) | Python，MIT | 实验性无 DBC E2E 参数推断流程参考 |
+| [CedricWangRS/E2ELab](https://github.com/CedricWangRS/E2ELab) | HTML/JS，MIT | E2E 实验室 UI 参考（其 profile 元数据不作为算法依据） |
 | [turlamai/crc](https://github.com/turlamai/crc) | Racket，MIT | 更广的 CRC 目录 / check 值对照候选 |
 
 ## 🧩 不改代码的扩展方式
@@ -217,12 +223,8 @@ rolling_counter:
 | | `dbc_merge` | 合并多个 DBC 为一个映射，而不是按通道选择 |
 | | `dbc_channels` | 显式 channel → DBC 映射（如 `{"0": "vehicle.dbc", "1": "radar.dbc"}`）；未映射通道保持未校验，并在覆盖率里明确标出 |
 | `crc` | `preset` | 预设名；`custom` 表示内联参数 |
-| | `byte_swap` | 比较前交换 CRC 字节（Profile 5） |
-| | `auto_classify` | 按 DBC 注释逐报文选择算法 |
-| | `profile_by_width` | 2 字节 CRC → Profile 5，1 字节 → Profile 1 |
-| | `profiles` | 按 Profile 覆盖（算法、DataID 布局/模式、范围、计数器上限） |
-| | `message_profiles` | DBC 注释未写明 Profile 时逐报文指定（帧 ID/名称/信号名 → `p02` / `Profile 2`） |
-| | `dataid_lists` | Profile 2/22：逐报文 16 字节 DataIDList（数组或十六进制字符串） |
+| | `auto_classify` / `message_profiles` | 按 DBC 注释选算法或逐报文指定 Profile |
+| | `profiles` / `dataid_lists` | 按 Profile 覆盖及 Profile 2/22 DataID 列表 |
 | | `range_overrides` / `skip` | 逐报文范围 / 不校验的信号 |
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
 | | `start_byte` / `end_byte` | `custom_range` 的起止字节（`-1` = 帧尾） |
@@ -232,15 +234,13 @@ rolling_counter:
 | `signals` | `patterns_file` | 自定义信号名 YAML |
 | | `checksum_pattern(s)` / `rc_pattern(s)` | 正则覆盖 |
 | `filter` | `frame_ids` / `max_frames` | CAN ID 过滤；帧上限（`0` = 不限，默认 6000） |
-| `rc` | `max_valid` | 计数器最大值（默认 `2^位数 - 1`） |
-| | `max_gap` | 每步允许的丢帧数（默认 `1`，`0` 为严格）；丢一帧记为 `OkSomeLost` 而不是失败 |
-| | `max_delta` | 旧版显式跳变上限（delta = 丢帧数 + 1）；优先于 `max_gap`，二者互斥 |
-| | `resync_after_s` / `cycle_gap_factor` | 静默超过 N 秒 / N 个实测报文周期后，以当前值为新基线（晚加入、bus-off 恢复） |
-| | `skip_when` | 按报文跳过计数器连续性检查 `[byte, mask, value]`，用于重复计数器的伴随帧（如 CanTSyn FUP） |
+| `rc` | `max_valid` / `max_gap` | 计数器最大值及允许的丢帧数 |
+| | `resync_after_s` / `cycle_gap_factor` / `skip_when` | 重同步及按报文跳过规则 |
 | `output` | `format` / `file` / `only_failures` | `table`、`html` 或 `json`、输出路径、只写失败帧 |
 | | `max_report_sections` | 报告帧段上限（默认 30000，0 = 不限） |
 
-完整 schema 见 `crc_checker/config.py`（`CONFIG_SCHEMA_DOC`）。
+完整字段及校验约束见 [`config.schema.json`](../../config.schema.json)，
+编辑器可用它提供补全和校验；`canvouch gen-config` 可生成带说明的示例。
 
 `output.format` 设为 `json`（或命令行 `--output json --json-file result.json`）
 会输出带 `schema_version: 1` 的机器可读文档，便于接入 CI 看板或自定义报表；
@@ -260,7 +260,7 @@ crc_checker/            核心包
   data/                 随包发布的 patterns / DataID 映射默认值
 cli/                    Click CLI（python -m cli.main）
 webapp/                 FastAPI 后端
-frontend/               Vue 3 + Element Plus（dist 已入库）
+frontend/               Vue 3 + Element Plus 源码
 examples/               合成示例项目与生成脚本
 tests/                  pytest 测试
 ```
@@ -281,7 +281,7 @@ python examples/generate_example.py               # 重新生成示例
 
 CI 在 Python 3.11 上运行 pylint，在 3.11、3.12、3.13 上运行带覆盖率门槛的
 pytest；另有一个 Windows pytest 作业、wheel 冒烟测试，以及前端 lint、单测、
-组件测试和 `frontend/dist` 新鲜度检查。pre-push 钩子会运行 pylint 和同样
+组件测试和 `webapp/static/dist` 新鲜度检查。pre-push 钩子会运行 pylint 和同样
 要求 80% 覆盖率的后端 pytest；安装了 `uv` 时使用 Python 3.11，否则使用当前
 Python 环境。钩子不替代完整 CI 矩阵或前端检查。
 

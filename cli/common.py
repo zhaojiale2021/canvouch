@@ -46,7 +46,12 @@ def guard_output_path(output: str, inputs) -> None:
             source = Path(str(item)).resolve()
         except OSError:
             continue
-        if source == target:
+        try:
+            same_file = source == target or (
+                source.exists() and target.exists() and source.samefile(target))
+        except OSError:
+            same_file = source == target
+        if same_file:
             raise click.ClickException(
                 f"Refusing to overwrite input file: {item}")
 

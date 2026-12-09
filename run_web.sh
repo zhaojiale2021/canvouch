@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CanVouch 网页版启动脚本。用法: ./run_web.sh [端口] [host]
 #
-# 前端产物在 frontend/dist(已提交进 git,部署机无需 Node):
+# 前端产物在 webapp/static/dist(已提交进 git,部署机无需 Node):
 #   改完前端记得 cd frontend && npm run build
 #
 # 解释器按顺序探测,第一个能 import uvicorn 的胜出(与 run_web.bat 一致):

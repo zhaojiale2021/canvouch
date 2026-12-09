@@ -18,7 +18,7 @@ it, and compare runs over time.
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes, dropped-frame tolerance (`rc.max_gap`), timeout/cycle resync | High |
 | Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), JUnit XML / SARIF / baseline, self-contained HTML with byte highlighting, per-channel coverage, RC trend charts, split reports (all parts announced) | High |
 | Web | Project mode, manual upload with advanced JSON config and saved presets, sample traces, async jobs, cancel, token gate, upload caps, coverage table, run history + compare, version panel | High |
-| Engineering | 752 tests, 80 % coverage gate, pylint 10.00, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release | High |
+| Engineering | Automated regression tests, 80 % coverage gate, pylint, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release | High |
 
 Known weak spots (from the 2026-11-20 review) are listed in
 [Open issues](#open-issues-not-fixed-in-this-pass) below.
@@ -60,10 +60,11 @@ candidates by pass rate and coverage.
 
 - Output: candidate table (algorithm, range, profile, DataID, pass rate,
   matched frames) plus a ready-to-run `config.json`.
-- Confidence must be honest: no result when no candidate covers enough frames.
+- Confidence must be honest: ambiguous candidates and groups with insufficient
+  samples are skipped rather than emitted as confirmed configuration.
 - Must reuse the existing engine; no second CRC implementation.
-- Acceptance: on the bundled example it recovers the shipped config; on a
-  mixed P01/P05/SUM8 bus it identifies each message's algorithm.
+- Acceptance: recover identifiable settings on the bundled example and a
+  mixed P01/P05/SUM8 bus, and identify indistinguishable alternatives.
 
 ### N2. ✅ CI integration
 
@@ -103,17 +104,26 @@ candidates by pass rate and coverage.
 - Acceptance: every config key the CLI accepts can be expressed from the web
   page (paths excluded by design).
 
-## Later — v0.5 → v1.0: breadth and platform
+## Next — trust and resource limits
+
+Baseline input/output collisions and incomplete runs now fail closed; opt-in
+frame, protected-ID and actual CRC/RC signal coverage gates are available, and
+discovery reports ambiguity. A synthetic benchmark measures parsing, verification
+and reporting separately. Next, expand representative workloads and measure
+peak RSS before optimizing large traces.
+
+## Later — candidates, not commitments
 
 | Item | Rationale |
 | --- | --- |
-| **ARXML / DBC-attribute configuration import** | Read E2E config from the same source the firmware uses |
-| **Multi-trace batch dashboard** | One summary across a test suite, with per-trace drill-down |
-| **Windows portable package** | Zip with embedded Python + committed frontend; no install, no Node |
-| **Web auth / RBAC** | Token gate is enough for a lab; shared deployments need users and roles |
+| **ARXML configuration import** | Only after representative inputs and a concrete need are available; begin with a version/profile-limited diagnostic draft with provenance and missing-field warnings |
+| **DBC-attribute configuration import** | Independently assess actual attribute conventions and conflict precedence before implementation |
+| **Multi-trace batch dashboard** | Consider when test-suite summaries and drill-down are needed |
+| **Windows portable package** | Consider when users need a no-install distribution |
+| **Web auth / RBAC** | Defer until shared deployments require it; use an authenticated proxy today |
 | **English report output** | Public OSS users need English; keep Chinese as the default |
-| **Performance guardrails** | Memory ceiling for unlimited traces, parallel trace parsing, streaming split writes |
-| **Plugin API for custom algorithms** | Let downstream projects register checksums without forking |
+| **Performance guardrails** | Benchmark first, then bound memory and stream output where measurements justify it |
+| **Plugin API for custom algorithms** | Defer until a stable extension contract and concrete downstream demand exist |
 | **Preset promotion** | Promote the remaining presets from "known-answer" to "verified" with a public benchmark corpus |
 
 ## Ideas from reference implementations
@@ -163,7 +173,7 @@ ranked roughly by value to the current verifier workflow.
 | Portable Windows package | | | | ◻ |
 | English report | | | | ◻ |
 
-Legend: ✅ shipped · ◻ planned · blank = not scheduled.
+Legend: ✅ shipped · ◻ candidate, subject to the prerequisites above · blank = not scheduled.
 
 ## Open issues (not fixed in this pass)
 

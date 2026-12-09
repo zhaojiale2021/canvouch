@@ -17,13 +17,13 @@ pip install -r requirements.txt
 
 > 网页版**没有认证**，启动脚本默认绑定 `127.0.0.1`。如需局域网访问，可传入 host 参数或设置 `CANVOUCH_WEB_HOST`；网络暴露时必须放在带认证的反向代理或等效访问控制之后。
 
-前端产物 `frontend/dist` 已提交进 git，部署机无需 Node。改前端时：
+前端产物 `webapp/static/dist` 已提交进 git，部署机无需 Node。改前端时：
 
 ```bash
 cd frontend
 npm install
 npm run dev                # 5173, /api 代理到 127.0.0.1:8000
-npm run build              # 构建到 frontend/dist,提交 dist 后部署机 git pull + 重启
+npm run build              # 构建到 webapp/static/dist，提交后部署机 git pull + 重启
 ```
 
 ## 项目目录

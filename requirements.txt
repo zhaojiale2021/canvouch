@@ -7,7 +7,7 @@ openpyxl>=3.0
 xlrd>=2.0
 regex>=2024.5
 
-# Web version (webapp/ + frontend/dist)
+# Web version (webapp/ + webapp/static/dist)
 fastapi>=0.110
 uvicorn>=0.29
 python-multipart>=0.0.9

@@ -10,9 +10,7 @@ build/
 # Generated reports (frontend entry points are real sources, keep them)
 *.html
 !frontend/index.html
-!frontend/dist/index.html
-# Packaged copy of frontend/dist — CI diffs the two trees, so the entry
-# point must be committed alongside its assets.
+# The packaged frontend entry point is committed alongside its assets.
 !webapp/static/dist/index.html
 report*.csv
 report*.json
@@ -21,7 +19,7 @@ report*.json
 # data; it must never be committed to this public repository.
 projects/
 
-# Python build artifacts (frontend/dist IS committed)
+# Python build artifacts (webapp/static/dist IS committed)
 build/
 /dist/
 
@@ -29,7 +27,7 @@ build/
 # reports and run metadata are regenerated)
 /data/
 
-# Frontend dev dependencies (frontend/dist IS committed)
+# Frontend dev dependencies
 frontend/node_modules/
 
 # Local CI-parity virtualenvs (uv can recreate: uv venv --python 3.10 .venv-ci)

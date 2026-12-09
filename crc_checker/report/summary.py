@@ -62,9 +62,15 @@ class FrameSummary:  # pylint: disable=too-many-instance-attributes
         return "FAIL" if self.failed else "PASS"
 
 
-def _sample_count(verdict) -> int:
-    """Frames represented by one verdict (folded RC episodes carry a count)."""
-    return max(1, int(getattr(verdict, "repeat_count", 1) or 1))
+def verdict_sample_counts(verdict) -> tuple[int, int]:
+    """Return ``(samples, failed_samples)`` represented by a verdict.
+
+    Both CLI and CI aggregation use this primitive so folded episodes have
+    the same weight, while each consumer retains its own grouping and
+    first-failure semantics.
+    """
+    samples = max(1, int(getattr(verdict, "repeat_count", 1) or 1))
+    return samples, samples if not verdict.is_pass else 0
 
 
 def summarize_by_signal(report) -> list[SignalSummary]:
@@ -88,10 +94,10 @@ def summarize_by_signal(report) -> list[SignalSummary]:
                 algorithm=algorithm,
             )
             groups[key] = row
-        samples = _sample_count(verdict)
+        samples, failed_samples = verdict_sample_counts(verdict)
         row.checks += samples
-        if not verdict.is_pass:
-            row.failed += samples
+        if failed_samples:
+            row.failed += failed_samples
             if row.first_failure is None or verdict.timestamp < row.first_failure:
                 row.first_failure = verdict.timestamp
                 row.first_detail = verdict.detail
@@ -121,11 +127,11 @@ def summarize_by_frame(report) -> list[FrameSummary]:
         algorithm = verdict.crc_algorithm or verdict.algorithm
         signal_key = (verdict.signal_name, algorithm)
         signals[key].add(signal_key)
-        samples = _sample_count(verdict)
+        samples, failed_samples = verdict_sample_counts(verdict)
         row.checks += samples
-        if not verdict.is_pass:
+        if failed_samples:
             failed_signals[key].add(signal_key)
-            row.failed += samples
+            row.failed += failed_samples
             if row.first_failure is None or verdict.timestamp < row.first_failure:
                 row.first_failure = verdict.timestamp
                 row.first_detail = verdict.detail

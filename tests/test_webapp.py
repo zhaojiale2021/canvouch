@@ -8,6 +8,7 @@ path (upload → run → serialise → report) is exercised end to end.
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -191,6 +192,17 @@ class TestVersion:
         assert revision["commit"] and len(revision["commit"]) == 40
         assert "修复" in revision["subject"]
 
+        asset = tmp_path / "webapp" / "static" / "dist" / "assets" / "app.js"
+        asset.parent.mkdir(parents=True)
+        asset.write_text("asset", encoding="utf-8")
+        assert read_revision(tmp_path)["dirty"] is True
+        subprocess.run(["git", "add", "webapp"], cwd=tmp_path, check=True, env=env)
+        subprocess.run(["git", "commit", "-q", "-m", "frontend"],
+                       cwd=tmp_path, check=True, env=env)
+        assert read_revision(tmp_path)["dirty"] is False
+        asset.write_text("changed", encoding="utf-8")
+        assert read_revision(tmp_path)["dirty"] is True
+
     def test_info_shape(self):
         """The /api/version payload keeps its contract (no server paths)."""
         info = DeploymentVersion(REPO_ROOT).info()
@@ -206,6 +218,18 @@ class TestVersion:
         info = DeploymentVersion(tmp_path).info()
         assert info["running"]["commit"] is None
         assert info["checkout_changed"] is None
+
+
+def test_source_frontend_serves_built_assets(client):
+    """A source checkout serves its committed, package-relative build."""
+    response = client.get("/")
+    assert response.status_code == 200
+    assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', response.text)
+    assert assets
+    for asset in assets:
+        result = client.get(asset)
+        assert result.status_code == 200
+        assert result.content
 
 
 # ---------------------------------------------------------------------------

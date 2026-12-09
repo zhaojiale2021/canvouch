@@ -6,8 +6,12 @@ import json
 from pathlib import Path
 
 from click.testing import CliRunner
+import click
+import pytest
 
 from cli.main import cli
+from cli.output import _exit_after_reports
+from crc_checker.verify.models import VerifyReport, VerifyVerdict
 from tests.config_helpers import EXAMPLE, example_config, run_cli
 
 
@@ -68,6 +72,19 @@ class TestExitCodes:
         assert _run("-c", good, "--min-pass-rate", "100").exit_code == 0
         bad = _config(tmp_path, "example_bad.blf")
         assert _run("-c", bad, "--min-pass-rate", "100").exit_code == 1
+
+    def test_baseline_requires_each_trace_to_have_checks(self):
+        """A checked trace cannot mask another trace with no results."""
+        checked = VerifyReport(verdicts=[
+            VerifyVerdict(frame_id=1, timestamp=0, algorithm="crc",
+                          signal_name="CRC", expected_value=0,
+                          actual_value=0, is_pass=True)])
+        reports = [checked, VerifyReport()]
+        with pytest.raises(click.exceptions.Exit):
+            _exit_after_reports(reports, False, None, gate_requested=True,
+                                require_each_report=True)
+        _exit_after_reports(reports, False, None, allow_empty=True,
+                            gate_requested=True, require_each_report=True)
 
 
 class TestVerifyFlags:
