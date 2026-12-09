@@ -278,7 +278,7 @@ class TestVerifyErrors:
         """The CLI exposes the package version."""
         result = CliRunner().invoke(cli, ["--version"])
         assert result.exit_code == 0
-        assert "0.3.0" in result.output
+        assert "0.4.0" in result.output
 
 
 class TestInspect:
