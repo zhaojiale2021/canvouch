@@ -18,8 +18,9 @@ from crc_checker.crc.presets import get_preset
 from crc_checker.dbc.models import (
     DBCProtectionMap, MessageProtection, SignalInfo)
 from crc_checker.discover import (DiscoverCandidate, DiscoveryReport,
-                                  GroupDiscovery, build_discovered_config,
-                                  discover_groups, write_discovered_config)
+                                  GroupDiscovery, _preset_key,
+                                  build_discovered_config, discover_groups,
+                                  write_discovered_config)
 from crc_checker.verify.runner import run_config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,6 +138,13 @@ def test_generated_config_keeps_two_crc_instances_apart():
     assert config["crc"]["overrides"] == {
         "CRC_A": "CRC8/SAE-J1850", "CRC_B": "SUM8"}
     assert "0x100" not in config["crc"]["overrides"]
+
+
+def test_preset_key_detects_custom_parameters():
+    """A discovered custom algorithm must not be reported as a preset name."""
+    assert _preset_key(get_preset("CRC8/SAE-J1850")) == "CRC8/SAE-J1850"
+    custom = parse_custom_crc({"width": 8, "poly": "0x1D", "name": "my-crc"})
+    assert _preset_key(custom) == ""
 
 
 def test_generated_config_writes_a_custom_algorithm():
