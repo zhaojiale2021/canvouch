@@ -1,6 +1,6 @@
 # CanVouch roadmap
 
-Last updated: 2026-12-09 · Current release: **v0.4.0** · Status: living document
+Last updated: 2026-12-09 · Current release: **v0.5.0** · Status: living document
 
 CanVouch already answers the core question — *does this captured trace match the
 protection the DBC promises?* — for a single project, from both the CLI and the
