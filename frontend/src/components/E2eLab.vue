@@ -401,6 +401,25 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.card-head .muted {
+  margin-left: auto;
+}
+.step {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  height: 20px;
+  border-radius: 10px;
+  font-size: 11px;
+  background: var(--el-color-primary);
+  color: #fff;
+  letter-spacing: 1px;
+}
 .profile-gallery {
   display: flex;
   flex-wrap: wrap;
