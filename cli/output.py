@@ -93,7 +93,10 @@ def _output_report(report, output_fmt: str, output_file: str,
 def _exit_after_reports(reports, fail_on_failure: bool,
                         min_pass_rate: float | None,
                         allow_empty: bool = False,
-                        allow_truncated: bool = False) -> None:
+                        allow_truncated: bool = False, *,
+                        gate_requested: bool = False,
+                        coverage_failure: bool = False,
+                        require_each_report: bool = False) -> None:
     """Exit 1 when the run should fail a CI gate.
 
     ``--fail-on-failure`` catches any failed check; ``--min-pass-rate``
@@ -103,12 +106,16 @@ def _exit_after_reports(reports, fail_on_failure: bool,
     passed = sum(check_sample_stats(report)[0] for report in reports)
     total = sum(check_sample_stats(report)[1] for report in reports)
     failed = total - passed
-    gate_requested = fail_on_failure or min_pass_rate is not None
+    gate_requested = (gate_requested or fail_on_failure
+                      or min_pass_rate is not None)
     rate = (passed / total * 100.0) if total else 100.0
-    empty_failure = gate_requested and total == 0 and not allow_empty
+    empty_failure = (gate_requested and not allow_empty
+                     and (total == 0 or (require_each_report and any(
+                         check_sample_stats(report)[1] == 0 for report in reports))))
     truncated_failure = (gate_requested and not allow_truncated
                          and any(report.frames_truncated for report in reports))
-    if any((empty_failure, truncated_failure, (fail_on_failure and failed),
+    if any((empty_failure, truncated_failure, coverage_failure,
+            (fail_on_failure and failed),
             (min_pass_rate is not None and rate < min_pass_rate))):
         raise click.exceptions.Exit(1)
 

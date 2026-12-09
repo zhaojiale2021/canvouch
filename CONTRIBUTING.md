@@ -30,7 +30,7 @@ npm run lint
 npm run format:check
 npm test
 npm run test:component
-npm run build                          # also mirrors dist into webapp/static/dist
+npm run build                          # writes webapp/static/dist
 ```
 
 `pylint` is pinned in `requirements.txt` (4.1.5) so the pre-push hook and CI
@@ -40,6 +40,12 @@ freshness check (pylint runs on the 3.11 job).
 
 Install the pre-push hook once after cloning (Windows: `install-hooks.bat`;
 POSIX: `./install-hooks.sh`).
+
+For a reproducible synthetic performance baseline, run
+`python scripts/benchmark_pipeline.py --frames 10000 --channels 2 --failure-rate 0.1`.
+It measures parsing, verification and HTML generation separately; the reported
+memory is peak Python allocations, not process RSS. It is not a CI gate and
+only exercises the synthetic `MsgDelta` workload.
 
 ## Conventions
 

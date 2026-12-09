@@ -63,6 +63,12 @@ class MessageProtection:  # pylint: disable=too-many-instance-attributes
     # so checking them as an increment produces false STALE verdicts.
     rc_skip_when: tuple[int, int, int] | None = None
     dbc_source: str = ""                                       # Source DBC file name
+    unavailable_checksum_signal: SignalInfo | None = None
+
+    def disable_checksum(self) -> None:
+        """Retain the configured signal for coverage when it cannot be verified."""
+        self.unavailable_checksum_signal = self.checksum_signal
+        self.checksum_signal = None
 
 
 class ProtectionMapOps:  # pylint: disable=protected-access
@@ -256,7 +262,7 @@ class DBCProtectionMap(ProtectionMapOps):
                     # compute it, so it must not be verified with the global
                     # default (that produced guaranteed false failures). Drop
                     # only the checksum; the rolling counter is still valid.
-                    prot.checksum_signal = None
+                    prot.disable_checksum()
                     applied += 1
                     continue
                 if algo in ('p01', 'p01a', 'p01l', 'p01n', 'p11', 'p11n'):
@@ -284,7 +290,7 @@ class DBCProtectionMap(ProtectionMapOps):
                 if prot.checksum_signal.length < 8:
                     # sub-byte checksum (e.g. nibble) — not auto-verifiable;
                     # same treatment as an externally specified algorithm.
-                    prot.checksum_signal = None
+                    prot.disable_checksum()
                     applied += 1
                     continue
                 if algo == 'crc8' and prot.e2e_profile and prot.crc_params is not None:
@@ -629,7 +635,7 @@ class DBCProtectionMap(ProtectionMapOps):
                 if not prot.checksum_signal or not prot.crc_profile:
                     continue
                 if not profile_hint_supported(prot.crc_profile, profiles):
-                    prot.checksum_signal = None
+                    prot.disable_checksum()
                     dropped += 1
         return dropped
 

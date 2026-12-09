@@ -114,7 +114,7 @@ def drop_list_profiles_without_list(warnings: list[str], protection_map) -> int:
                 f"{prot.frame_name}.{prot.checksum_signal.name}: "
                 "Profile 2/22 needs crc.dataid_lists (16 bytes); "
                 "checksum dropped")
-            prot.checksum_signal = None
+            prot.disable_checksum()
             dropped += 1
     return dropped
 

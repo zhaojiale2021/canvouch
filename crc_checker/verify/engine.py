@@ -148,6 +148,8 @@ class VerifyEngine:
                     if result is not None:
                         if isinstance(result, list):
                             for verdict in result:
+                                if verdict.protection_group_id is None:
+                                    verdict.protection_group_id = id(prot)
                                 # A stateful algorithm may emit a verdict from
                                 # an earlier frame alongside the current one;
                                 # stamp each with its own trace position.
@@ -157,6 +159,8 @@ class VerifyEngine:
                             report.verdicts.extend(result)
                             report.total_verdicts += len(result)
                         else:
+                            if result.protection_group_id is None:
+                                result.protection_group_id = id(prot)
                             result.frame_index = frame_positions.get(
                                 (result.timestamp, result.frame_id,
                                  result.channel), frame_count)

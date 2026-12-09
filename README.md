@@ -71,6 +71,10 @@ canvouch protect -c examples/example/config.json --id 0x100 --data "00 00 00 00 
 
 Expected output: 280 frames, 560 checks, 100 % pass.
 
+Discovery ranks matching candidates, but matching a trace does not prove a
+configuration is unique. Ambiguous groups and conflicting configuration keys
+are skipped in generated configs and need review before use.
+
 ```bash
 # Deliberately broken example → failures + RC error trends
 python -m cli.main run -c examples/example/config_bad.json -v
@@ -90,9 +94,9 @@ directories without parsing a trace. `canvouch explain` (or
 `inspect --config`) prints the algorithm, E2E profile, CRC range, DataID
 value/source and counter limit every protection group will actually use.
 
-For CI, `--junit-xml`, `--sarif` and `--baseline previous.json` publish results
-and gate only on new failures; see [docs/ci.md](docs/ci.md) and the composite
-action in `examples/ci/canvouch.yml`.
+For CI, `--junit-xml`, `--sarif`, `--baseline previous.json` and opt-in
+frame/ID/signal coverage gates help publish and compare results; see
+[docs/ci.md](docs/ci.md) and the composite action in `examples/ci/canvouch.yml`.
 
 ```bash
 canvouch run -c examples/example/config.json --fail-on-failure
@@ -145,7 +149,7 @@ in the browser's localStorage. Upload caps: 200 MB per file and 400 MB per
 request by default (`CANVOUCH_MAX_UPLOAD_MB` / `CANVOUCH_MAX_REQUEST_MB`).
 Projects are scanned from `projects/` (or `examples/` when `projects/` does not
 exist; override with `CANVOUCH_PROJECTS_DIR`). The Vue frontend is committed
-as `frontend/dist`, so a deployment machine needs no Node. The launcher binds to
+as `webapp/static/dist`, so a deployment machine needs no Node. The launcher binds to
 `127.0.0.1` by default; set `CANVOUCH_WEB_HOST` or pass a host argument to opt into
 LAN binding. The web server has no authentication, so network exposure should be
 behind an authenticated reverse proxy or equivalent access controls. See
@@ -199,8 +203,8 @@ data is involved.
 | --- | --- | --- |
 | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) | Python + C, MIT | Reference vectors for P01/P02/P04/P05/P06/P07/P11 CRC parameters and protect/check layouts (`tests/test_e2e_reference_vectors.py`) |
 | [handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) | Rust, MIT OR Apache-2.0 | P08/P22 reference vectors and E2E status semantics used as a second cross-check |
-| [isaac-fraser-work/e2e-analyzer](https://github.com/isaac-fraser-work/e2e-analyzer) | Python, MIT | Reference for the planned no-DBC E2E parameter inference workflow |
-| [CedricWangRS/E2ELab](https://github.com/CedricWangRS/E2ELab) | HTML/JS, MIT | UI inspiration for the planned bit-level PDU lab (its profile metadata is not used as an algorithm reference) |
+| [isaac-fraser-work/e2e-analyzer](https://github.com/isaac-fraser-work/e2e-analyzer) | Python, MIT | Reference for the experimental no-DBC E2E parameter inference workflow |
+| [CedricWangRS/E2ELab](https://github.com/CedricWangRS/E2ELab) | HTML/JS, MIT | UI inspiration for the E2E lab (its profile metadata is not used as an algorithm reference) |
 | [turlamai/crc](https://github.com/turlamai/crc) | Racket, MIT | Considered for a broader CRC catalogue/check-value cross-check |
 
 The reference vectors are cited in the test module and in
@@ -259,33 +263,26 @@ main sections:
 | | `dbc_merge` | Merge several DBCs into one map instead of selecting per trace channel |
 | | `dbc_channels` | Explicit channel → DBC map (e.g. `{"0": "vehicle.dbc", "1": "radar.dbc"}`); unmapped channels stay unverified and are reported by coverage |
 | `crc` | `preset` | Preset name, or `custom` for inline parameters |
-| | `byte_swap` | Swap computed CRC bytes (Profile 5) |
-| | `auto_classify` | Pick the algorithm per message from DBC comments |
-| | `profile_by_width` | 2-byte CRC → Profile 5, 1-byte → Profile 1 |
-| | `profiles` | Per-profile overrides (algorithm, DataID layout/mode, range, counter max) |
-| | `message_profiles` | Explicit per-message profile when the DBC comment does not name one (frame id/name/signal → `p02` / `Profile 2`) |
-| | `dataid_lists` | Profile 2/22: per-message 16-byte DataIDList (array or hex string) |
+| | `auto_classify` / `message_profiles` | Select algorithms from DBC comments or explicitly assign profiles |
+| | `profiles` / `dataid_lists` | Per-profile overrides and Profile 2/22 DataID lists |
 | | `range_overrides` / `skip` | Per-message range / unverified signals |
 | `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
 | | `start_byte` / `end_byte` | Range for `custom_range` (`-1` = end of payload) |
-| `rc` | `max_valid` | Max valid counter value before wrap (null = auto) |
-| | `max_gap` | Missing frames tolerated per step (default `1`, `0` = strict); a dropped frame is `OkSomeLost`, not a failure |
-| | `max_delta` | Legacy explicit jump limit (delta = missing + 1); overrides `max_gap`, mutually exclusive |
-| | `resync_after_s` / `cycle_gap_factor` | Silence longer than N seconds / N observed message periods starts a new counter baseline (late join, bus-off) |
-| | `skip_when` | Per-message RC skip gate `[byte, mask, value]` for companion frames that repeat the counter (e.g. CanTSyn FUP) |
+| `rc` | `max_valid` / `max_gap` | Counter limit and tolerated missing frames |
+| | `resync_after_s` / `cycle_gap_factor` / `skip_when` | Resync and per-message skip rules |
 | `dataid` | `json` / `xlsx` | Preprocessed JSON (fast) or Excel workbook |
 | | `mapping` / `mapping_file` | DataID column layout |
 | | `position` / `byte_order` / `default` | `prepend`/`append`, `lo_hi`/`hi_lo`, fallback DataID |
 | `signals` | `patterns_file` | Custom signal-name YAML |
 | | `checksum_pattern(s)` / `rc_pattern(s)` | Regex overrides |
 | `filter` | `frame_ids` / `max_frames` | CAN ID filter; frame cap (`0` = unlimited, default 6000) |
-| `rc` | `max_valid` | Max valid counter value (default `2^bits - 1`) |
 | `output` | `format` / `file` / `only_failures` | `table`, `html` or `json`, path, failures-only view |
 | | `max_report_sections` | Frame-section cap (default 30 000, 0 = unlimited) |
 
-Full schema: `crc_checker/config.py` (`CONFIG_SCHEMA_DOC`). Editors can use
-[`config.schema.json`](config.schema.json) for completion and validation
-(`"$schema": "./config.schema.json"` in your config file).
+The authoritative configuration reference for editors is
+[`config.schema.json`](config.schema.json), which provides completion and
+validation (`"$schema": "./config.schema.json"` in your config file).
+`canvouch gen-config` writes an annotated example.
 
 Set `output.format` to `json` (or use `--output json --json-file result.json`)
 to emit a machine-readable document with `schema_version: 1` — handy for CI

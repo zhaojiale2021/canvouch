@@ -2,7 +2,7 @@
 REM CanVouch web launcher. Usage: run_web.bat [port] [host]
 REM Defaults to localhost only. Set CANVOUCH_WEB_HOST=0.0.0.0 or pass a host to expose it.
 REM
-REM frontend/dist is committed to git, so deploy machines do not need Node:
+REM webapp/static/dist is committed to git, so deploy machines do not need Node:
 REM   after changing the frontend run: cd frontend && npm run build
 REM
 REM Comments here stay ASCII on purpose: this file is UTF-8 without a BOM and

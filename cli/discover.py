@@ -42,12 +42,13 @@ def _build_config(config_path, dbc_paths, trace_paths, dataid_json):
 
 
 def _print_group(group) -> None:
-    state = "OK" if group.confident else "??"
-    click.echo(f"[{state}] 0x{group.frame_id:03X} {group.frame_name} / "
+    state = "OK" if group.confident else ("AMBIGUOUS" if group.ambiguous else "??")
+    channel = f" channel={group.channel}" if group.channel is not None else ""
+    click.echo(f"[{state}]{channel} 0x{group.frame_id:03X} {group.frame_name} / "
                f"{group.checksum_name} ({group.signal_length} bits, "
                f"{group.frames_available} frames)")
     for index, candidate in enumerate(group.candidates[:3]):
-        marker = "->" if index == 0 else "  "
+        marker = "->" if index == 0 and group.confident else "  "
         profile = f" profile={candidate.profile}" if candidate.profile else ""
         preset = candidate.preset or "custom"
         dataid = (f" DataID=0x{candidate.dataid:04X}"
@@ -117,7 +118,7 @@ def discover_cmd(config_path, dbc_paths, trace_paths, dataid_json,  # pylint: di
                                     config_path or ""])
     prepare_output_path(output_path)
     try:
-        write_discovered_config(report, output_path, base_raw)
+        written_config = write_discovered_config(report, output_path, base_raw)
     except OSError as exc:
         raise click.ClickException(
             f"Cannot write {output_path}: {exc}") from exc
@@ -129,6 +130,7 @@ def discover_cmd(config_path, dbc_paths, trace_paths, dataid_json,  # pylint: di
     if json_path:
         write_json_output(json_path, report.to_dict())
         click.echo(f"JSON: {json_path}")
-    if confident < len(report.groups):
+    if written_config["crc"].get("skip"):
         click.echo("Skipped groups are explicit in crc.skip; review them "
-                   "before relying on the generated config.")
+                   "before relying on the generated config. Global config keys "
+                   "shared by conflicting groups are also skipped.")

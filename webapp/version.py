@@ -23,7 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # revision changes verification results and is part of reproducibility.
 RUNTIME_PATHS = (
     "crc_checker", "cli", "webapp",
-    "frontend/src", "frontend/dist", "frontend/package.json",
+    "frontend/src", "frontend/package.json",
     "frontend/package-lock.json", "frontend/vite.config.js",
     "projects", "examples", "requirements.txt", "run_web.sh", "run_web.bat",
 )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 import click
@@ -13,7 +14,9 @@ from crc_checker.core.models import CRCParams
 from crc_checker.crc.presets import get_preset, get_validation, list_presets
 from crc_checker.dbc.parser import parse_dbc
 from crc_checker import __version__
-from cli.ci import baseline_diff, write_ci_reports
+from cli.ci import (baseline_diff, coverage_gate, guard_baseline_outputs,
+                    protected_id_coverage_gate, signal_coverage_gate,
+                    write_ci_reports)
 from cli.discover import discover_cmd
 from cli.infer import infer_cmd
 from cli.protect import protect_cmd, recalc_cmd
@@ -57,7 +60,8 @@ class GroupedCommand(click.Command):
         }),
         ("CI gates", {"fail_on_failure", "min_pass_rate", "allow_empty",
                       "allow_truncated", "junit_xml", "sarif_path",
-                      "baseline_path"}),
+                      "baseline_path", "min_coverage", "min_protected_id_coverage",
+                      "min_signal_coverage"}),
     )
 
     def format_options(self, ctx, formatter):
@@ -310,6 +314,16 @@ cli.add_command(protect_cmd)
               help="Exit 1 if any check fails (use in CI)")
 @click.option("--min-pass-rate", type=click.FloatRange(0, 100), default=None,
               help="Exit 1 when the aggregate pass rate is below this percentage")
+@click.option("--min-coverage", type=click.FloatRange(0, 100), default=None,
+              help="Minimum protected-frame percentage per trace and channel; "
+                   "requires protection and checks on every channel")
+@click.option("--min-protected-id-coverage", type=click.FloatRange(0, 100), default=None,
+              help="Minimum matched/protected ID percentage per trace and channel; "
+                   "requires frames and protected IDs; a match reaches a protection "
+                   "group, not necessarily an algorithm check")
+@click.option("--min-signal-coverage", type=click.FloatRange(0, 100), default=None,
+              help="Minimum percentage of protected signals with verdicts per trace, "
+                   "channel and algorithm (CRC and RC separately)")
 @click.option("--allow-empty", is_flag=True,
               help="Allow a CI gate to pass when no checks were performed")
 @click.option("--allow-truncated", is_flag=True,
@@ -339,7 +353,8 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
            dbc_merge, frame_ids, output_fmt, output_file,
            only_failures, show_all, group_by, max_report_sections, max_frames,
            verbose, fail_on_failure, min_pass_rate, allow_empty,
-           allow_truncated, json_file, junit_xml, sarif_path, baseline_path):
+           allow_truncated, json_file, junit_xml, sarif_path, baseline_path,
+           min_coverage, min_protected_id_coverage, min_signal_coverage):
     """Verify CRC and Rolling Counter in CAN trace files.
 
     This builds a RunConfig and calls the same ``run_config`` pipeline as
@@ -381,6 +396,12 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
         raise click.UsageError("--json-file requires --output json.")
     if output_file and json_file:
         raise click.UsageError("Use only one of --output-file and --json-file.")
+    if min_coverage is not None and not math.isfinite(min_coverage):
+        raise click.BadParameter("--min-coverage must be a finite percentage.")
+    if min_protected_id_coverage is not None and not math.isfinite(min_protected_id_coverage):
+        raise click.BadParameter("--min-protected-id-coverage must be a finite percentage.")
+    if min_signal_coverage is not None and not math.isfinite(min_signal_coverage):
+        raise click.BadParameter("--min-signal-coverage must be a finite percentage.")
 
     custom_data = _load_custom_crc(custom_crc)
     try:
@@ -458,6 +479,13 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
     for path in (junit_xml, sarif_path):
         guard_output_path(path, list(trace_files) + list(dbc_paths)
                           + [json_file or output_file])
+    html_paths = ([_report_output_path(output_file, report, len(reports) > 1, index)
+                   or "crc_report.html"
+                   for index, report in enumerate(reports, start=1)]
+                  if output_fmt == "html" else [])
+    guard_baseline_outputs(baseline_path,
+                           [json_file or output_file, junit_xml, sarif_path],
+                           html_paths)
     if verbose:
         _echo_verbose_setup(setup, cfg.traces, err=output_fmt == "json",
                             include_protection_count=True)
@@ -480,8 +508,19 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
     if baseline_path:
         fail_on_failure = baseline_diff(
             reports, baseline_path, err=json_to_stdout).has_new
+    coverage_failure = coverage_gate(reports, min_coverage, err=json_to_stdout)
+    id_coverage_failure = protected_id_coverage_gate(
+        reports, min_protected_id_coverage, err=json_to_stdout)
+    signal_coverage_failure = signal_coverage_gate(
+        reports, setup.protection_map, min_signal_coverage, err=json_to_stdout)
     _exit_after_reports(reports, fail_on_failure, min_pass_rate,
-                        allow_empty, allow_truncated)
+                        allow_empty, allow_truncated,
+                        gate_requested=(bool(baseline_path) or min_coverage is not None
+                                        or min_protected_id_coverage is not None
+                                        or min_signal_coverage is not None),
+                        coverage_failure=(coverage_failure or id_coverage_failure
+                                          or signal_coverage_failure),
+                        require_each_report=bool(baseline_path))
 
 
 @cli.command("presets")
@@ -519,6 +558,16 @@ def list_presets_cmd():
               help="Exit 1 if any check fails (use in CI)")
 @click.option("--min-pass-rate", type=click.FloatRange(0, 100), default=None,
               help="Exit 1 when the aggregate pass rate is below this percentage")
+@click.option("--min-coverage", type=click.FloatRange(0, 100), default=None,
+              help="Minimum protected-frame percentage per trace and channel; "
+                   "requires protection and checks on every channel")
+@click.option("--min-protected-id-coverage", type=click.FloatRange(0, 100), default=None,
+              help="Minimum matched/protected ID percentage per trace and channel; "
+                   "requires frames and protected IDs; a match reaches a protection "
+                   "group, not necessarily an algorithm check")
+@click.option("--min-signal-coverage", type=click.FloatRange(0, 100), default=None,
+              help="Minimum percentage of protected signals with verdicts per trace, "
+                   "channel and algorithm (CRC and RC separately)")
 @click.option("--allow-empty", is_flag=True,
               help="Allow a CI gate to pass when no checks were performed")
 @click.option("--allow-truncated", is_flag=True,
@@ -535,7 +584,8 @@ def list_presets_cmd():
 # pylint: disable=too-many-branches,too-many-statements,too-many-arguments,too-many-positional-arguments,too-many-locals
 def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
             min_pass_rate, allow_empty, allow_truncated,
-            junit_xml, sarif_path, baseline_path):
+            junit_xml, sarif_path, baseline_path, min_coverage,
+            min_protected_id_coverage, min_signal_coverage):
     """Run verification from a JSON config file.
 
     Generate an example config:  canvouch gen-config example.json
@@ -544,6 +594,13 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
     # pylint: disable=import-outside-toplevel
     from crc_checker.config import load_config
     from crc_checker.verify.runner import RunnerError, run_config
+
+    if min_coverage is not None and not math.isfinite(min_coverage):
+        raise click.BadParameter("--min-coverage must be a finite percentage.")
+    if min_protected_id_coverage is not None and not math.isfinite(min_protected_id_coverage):
+        raise click.BadParameter("--min-protected-id-coverage must be a finite percentage.")
+    if min_signal_coverage is not None and not math.isfinite(min_signal_coverage):
+        raise click.BadParameter("--min-signal-coverage must be a finite percentage.")
 
     try:
         cfg = load_config(config_path)
@@ -591,6 +648,13 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
             raise
         raise click.UsageError(f"Verification failed: {exc}") from exc
 
+    html_paths = ([_report_output_path(cfg.output_file, report, len(reports) > 1, index)
+                   or "crc_report.html"
+                   for index, report in enumerate(reports, start=1)]
+                  if cfg.output_format == "html" else [])
+    guard_baseline_outputs(baseline_path,
+                           [cfg.output_file, junit_xml, sarif_path], html_paths)
+
     if verbose:
         _echo_verbose_setup(setup, trace_paths,
                             err=cfg.output_format == "json")
@@ -611,8 +675,19 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
     if baseline_path:
         fail_on_failure = baseline_diff(
             reports, baseline_path, err=json_to_stdout).has_new
+    coverage_failure = coverage_gate(reports, min_coverage, err=json_to_stdout)
+    id_coverage_failure = protected_id_coverage_gate(
+        reports, min_protected_id_coverage, err=json_to_stdout)
+    signal_coverage_failure = signal_coverage_gate(
+        reports, setup.protection_map, min_signal_coverage, err=json_to_stdout)
     _exit_after_reports(reports, fail_on_failure, min_pass_rate,
-                        allow_empty, allow_truncated)
+                        allow_empty, allow_truncated,
+                        gate_requested=(bool(baseline_path) or min_coverage is not None
+                                        or min_protected_id_coverage is not None
+                                        or min_signal_coverage is not None),
+                        coverage_failure=(coverage_failure or id_coverage_failure
+                                          or signal_coverage_failure),
+                        require_each_report=bool(baseline_path))
 
 
 @cli.command("preprocess-dataid")

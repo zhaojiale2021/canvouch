@@ -112,11 +112,10 @@ jobs:
       run: npm run build
     - name: dist must match the committed build
       run: |
-        # npm run build rewrites both trees, so compare the *working tree*
-        # against the commit for both copies — diffing them against each other
-        # after the build is vacuously true.
-        if ! git diff --exit-code -- frontend/dist webapp/static/dist; then
-          echo "::error::committed dist is stale — run 'cd frontend && npm run build' and commit both trees"
+        # Include untracked output: a new hashed asset is not shown by git diff.
+        if [ -n "$(git status --porcelain --untracked-files=all -- webapp/static/dist)" ]; then
+          git status --short --untracked-files=all -- webapp/static/dist
+          echo "::error::committed dist is stale — run 'cd frontend && npm run build' and commit webapp/static/dist"
           exit 1
         fi
 

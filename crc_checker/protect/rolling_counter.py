@@ -173,6 +173,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
                 dataid_profile=protection.crc_profile,
                 e2e_status=e2e_status,
                 channel=frame.channel,
+                protection_group_id=id(protection),
             )
             if not is_pass:
                 # Open the episode so a counter stuck at an out-of-range value
@@ -220,6 +221,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
                 dataid_profile=protection.crc_profile,
                 e2e_status="Ok",
                 channel=frame.channel,
+                protection_group_id=id(protection),
             )
             episode = self._open_fail.pop(key, None)
             return [episode["verdict"], verdict] if episode else verdict
@@ -309,6 +311,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
             dataid_profile=protection.crc_profile,
             e2e_status=e2e_status,
             channel=frame.channel,
+            protection_group_id=id(protection),
         )
         if not is_pass:
             episode = self._open_fail.get(key)
