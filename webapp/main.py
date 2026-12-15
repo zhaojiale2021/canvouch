@@ -645,6 +645,10 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
             if job_registry.get(job_id) is None:
                 raise HTTPException(404, "校验任务不存在或已过期")
             raise HTTPException(409, "校验任务已结束,无法取消")
+        if status == "queued":
+            # The worker never runs for a queued job; drop its staged uploads
+            # here instead of waiting for a worker that may never start.
+            shutil.rmtree(uploads_dir / job_id, ignore_errors=True)
         return {"job_id": job_id,
                 "status": "cancelled" if status == "queued" else status,
                 "cancel_requested": True}
