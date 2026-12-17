@@ -12,7 +12,6 @@ Design notes:
 from __future__ import annotations
 
 import hmac
-import json
 import logging
 import re
 import secrets
@@ -20,7 +19,6 @@ import shutil
 from concurrent.futures import ThreadPoolExecutor  # pylint: disable=no-name-in-module
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
@@ -29,13 +27,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from crc_checker.config import DEFAULT_MAX_FRAMES, load_config
 from crc_checker.env import getenv
-from crc_checker.file_types import (
-    DATAID_EXTENSIONS,
-    DBC_EXTENSIONS,
-    TRACE_EXTENSIONS,
-)
+from crc_checker.file_types import TRACE_EXTENSIONS
 from crc_checker.verify.cancellation import VerificationCancelled
 from crc_checker.crc.presets import get_preset, get_validation, list_presets
 from webapp.paths import FRONTEND_DIST, data_dir
@@ -62,20 +55,7 @@ logger = logging.getLogger("crc_checker.web")
 
 DEFAULT_MAX_UPLOAD_MB = 200
 DEFAULT_MAX_REQUEST_MB = 400
-MAX_DBC_UPLOADS = 10
 TRACE_SUFFIXES = TRACE_EXTENSIONS
-DBC_SUFFIXES = DBC_EXTENSIONS
-DATAID_SUFFIXES = DATAID_EXTENSIONS
-# Sections the manual-upload form may fill in. Everything path-bearing is set
-# server-side from the uploads, so the browser still never sends a path.
-MANUAL_SECTIONS = ("crc", "range", "dataid", "filter", "signals", "rc", "output")
-MANUAL_SCALARS = ("dbc_merge",)
-MANUAL_FORBIDDEN = (
-    ("dataid", "xlsx"),
-    ("dataid", "json"),
-    ("dataid", "mapping_file"),
-    ("signals", "patterns_file"),
-)
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._一-鿿 -]+")
 # Windows device names are not valid file names even with an extension
@@ -111,8 +91,8 @@ def max_upload_bytes() -> int:
 def max_request_bytes() -> int:
     """Aggregate cap for one upload request (``CANVOUCH_MAX_REQUEST_MB``).
 
-    The per-file cap alone lets a manual request carry 10 DBCs + a trace +
-    a DataID workbook, so the combined request also needs a ceiling.
+    The per-file cap alone does not bound the whole multipart body, so the
+    request as a whole also needs a ceiling.
     """
     raw = getenv("CANVOUCH_MAX_REQUEST_MB", "CRC_WEB_MAX_REQUEST_MB")
     try:
@@ -141,7 +121,7 @@ class UploadBudget:  # pylint: disable=too-few-public-methods
             raise HTTPException(
                 413,
                 f"本次请求总大小超过上限 {self.limit // (1024 * 1024)}MB,"
-                "请减少 DBC/日志数量或截取日志后重试")
+                "请减少上传文件或截取日志后重试")
 
 
 def safe_filename(name: str) -> str:
@@ -184,89 +164,6 @@ def _parse_frame_limit(max_frames: str) -> int | None:
 
 def _parse_bool(raw: str) -> bool:
     return raw.strip().lower() == "true"
-
-
-def _validate_preset(name: str) -> None:
-    """Reject unknown preset names as a 400 instead of a worker-side 500."""
-    try:
-        get_preset(name)
-    except KeyError as exc:
-        raise HTTPException(400, f"未知的 CRC 算法: {name}") from exc
-
-
-# pylint: disable=too-many-locals,too-many-branches
-def _manual_config(raw: str, dbc_paths: list[Path], trace_path: Path,
-                   dataid_path: Path | None) -> dict:
-    """Build the run config for a manual upload.
-
-    The browser fills in the algorithm/range/DataID/filter sections; every
-    filesystem path is overwritten with the server-side upload location, so a
-    hand-written ``config`` can never point the server at another file.
-    """
-    try:
-        data = json.loads(raw or "{}")
-    except json.JSONDecodeError as exc:
-        raise HTTPException(400, f"配置 JSON 解析失败: {exc.msg}") from exc
-    if not isinstance(data, dict):
-        raise HTTPException(400, "配置必须是 JSON 对象")
-
-    unknown = sorted(set(data) - set(MANUAL_SECTIONS) - set(MANUAL_SCALARS))
-    if unknown:
-        raise HTTPException(400, f"网页版不支持这些配置项: {', '.join(unknown)}")
-    for section in MANUAL_SECTIONS:
-        if section in data and not isinstance(data[section], dict):
-            raise HTTPException(400, f"配置项 {section} 必须是 JSON 对象")
-    for scalar in MANUAL_SCALARS:
-        if scalar in data and not isinstance(data[scalar], bool):
-            raise HTTPException(400, f"配置项 {scalar} 必须是布尔值")
-    for section, key in MANUAL_FORBIDDEN:
-        if key in (data.get(section) or {}):
-            raise HTTPException(400, f"网页版不接受 {section}.{key},请使用上传文件")
-
-    crc = data.get("crc") or {}
-    if crc.get("preset"):
-        _validate_preset(str(crc["preset"]))
-    overrides = crc.get("overrides")
-    if isinstance(overrides, dict):
-        for preset_name in overrides.values():
-            if preset_name:
-                _validate_preset(str(preset_name))
-    profiles = crc.get("profiles")
-    if isinstance(profiles, dict):
-        for profile in profiles.values():
-            if isinstance(profile, dict) and profile.get("preset"):
-                _validate_preset(str(profile["preset"]))
-
-    if dataid_path is not None:
-        dataid = data.setdefault("dataid", {})
-        if dataid_path.suffix.lower() == ".json":
-            dataid["json"] = str(dataid_path)
-        else:
-            dataid["xlsx"] = str(dataid_path)
-
-    output = data.setdefault("output", {})
-    output.pop("file", None)
-    output["format"] = "html"
-
-    data["dbc"] = ""
-    data["dbcs"] = [str(path) for path in dbc_paths]
-    data["traces"] = [str(trace_path)]
-    return data
-
-
-def _manual_project(upload_dir: Path, config_path: Path,
-                    dbc_paths: list[Path]) -> Project:
-    """Synthetic project entry so the shared runner/report path stays unchanged."""
-    return Project(
-        id="manual",
-        oem="manual",
-        model="手动配置",
-        path=upload_dir,
-        config_path=config_path,
-        dbc_files=[path.name for path in dbc_paths],
-        sample_traces=[],
-        summary={},
-    )
 
 
 def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too-many-statements,too-many-locals
@@ -328,8 +225,7 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         rejected outright (411) instead of bypassing the budget.
         """
         if (request.method == "POST"
-                and request.url.path in ("/api/verify", "/api/verify-manual",
-                                         "/api/e2e-lab")):
+                and request.url.path in ("/api/verify", "/api/e2e-lab")):
             declared = request.headers.get("content-length")
             if not declared:
                 # A chunked upload has no declared length; Starlette would
@@ -351,8 +247,8 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
                     status_code=413,
                     content={"detail":
                              f"本次请求总大小超过上限 "
-                             f"{limit // (1024 * 1024)}MB,请减少 DBC/日志数量"
-                             "或截取日志后重试"})
+                             f"{limit // (1024 * 1024)}MB,"
+                             "请减少上传文件或截取日志后重试"})
         return await call_next(request)
 
     api.state.job_registry = job_registry
@@ -436,8 +332,6 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         return {
             "max_upload_mb": max_upload_bytes() // (1024 * 1024),
             "max_request_mb": max_request_bytes() // (1024 * 1024),
-            "max_dbc_files": MAX_DBC_UPLOADS,
-            "manual_default_frames": DEFAULT_MAX_FRAMES,
         }
 
     @api.get("/api/projects", response_model=ProjectsResponse)
@@ -485,20 +379,17 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
             raise HTTPException(400, str(exc)) from exc
 
     async def _save_upload(file: UploadFile, run_id: str,
-                           subdir: str = "",
-                           allowed: frozenset = TRACE_SUFFIXES,
-                           label: str = "trace",
-                           budget: UploadBudget | None = None) -> Path:
-        """Stream one upload into ``data/web/uploads/<run_id>/`` (size-capped)."""
-        upload_dir = uploads_dir / run_id / subdir
+                           budget: UploadBudget) -> Path:
+        """Stream one trace upload into ``data/web/uploads/<run_id>/`` (size-capped)."""
+        upload_dir = uploads_dir / run_id
         await run_in_threadpool(
             lambda: upload_dir.mkdir(parents=True, exist_ok=True))
         name = safe_filename(file.filename or "")
-        if Path(name).suffix.lower() not in allowed:
-            raise HTTPException(400, f"{label} 文件类型不支持: {name}")
+        if Path(name).suffix.lower() not in TRACE_SUFFIXES:
+            raise HTTPException(400, f"trace 文件类型不支持: {name}")
         target = upload_dir / name
         if target.exists():
-            raise HTTPException(400, f"{label} 文件名重复: {name}")
+            raise HTTPException(400, f"trace 文件名重复: {name}")
         limit = max_upload_bytes()
         written = 0
         try:
@@ -509,15 +400,14 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
                         raise HTTPException(
                             413, f"文件超过上限 {limit // (1024 * 1024)}MB,"
                                  f"请截取日志后重试")
-                    if budget is not None:
-                        budget.consume(len(chunk))
+                    budget.consume(len(chunk))
                     # Disk I/O is blocking; keep it off the event loop.
                     await run_in_threadpool(handle.write, chunk)
         except OSError as exc:
             raise HTTPException(
                 400, f"无法保存上传文件 {name}: {exc}") from exc
         if written == 0:
-            raise HTTPException(400, f"上传的 {label} 文件为空")
+            raise HTTPException(400, "上传的 trace 文件为空")
         return target
 
     @api.post("/api/verify", response_model=JobAccepted, status_code=202)
@@ -537,68 +427,11 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         upload_dir = uploads_dir / run_id
         budget = UploadBudget(max_request_bytes())
         try:
-            trace_path = await _save_upload(file, run_id, budget=budget)
+            trace_path = await _save_upload(file, run_id, budget)
             result = enqueue(project, trace_path, trace_path.name, frame_limit,
                              _parse_bool(only_failures), run_id, upload_dir)
         except BaseException:
             shutil.rmtree(upload_dir, ignore_errors=True)
-            raise
-        return result
-
-    @api.post("/api/verify-manual", response_model=JobAccepted, status_code=202)
-    async def verify_manual(  # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
-        dbcs: list[UploadFile] = File(...),
-        trace: UploadFile = File(...),
-        config: str = Form("{}"),
-        dataid: Optional[UploadFile] = File(None),
-        max_frames: str = Form(""),
-        only_failures: str = Form("false"),
-    ) -> dict:
-        """Verify an uploaded trace with uploaded DBC files and a page-filled config."""
-        if not dbcs:
-            raise HTTPException(400, "至少上传一个 DBC 文件")
-        if len(dbcs) > MAX_DBC_UPLOADS:
-            raise HTTPException(
-                400, f"一次最多上传 {MAX_DBC_UPLOADS} 个 DBC 文件")
-        frame_limit = _parse_frame_limit(max_frames)
-
-        run_id = secrets.token_urlsafe(9)
-        upload_dir = uploads_dir / run_id
-        budget = UploadBudget(max_request_bytes())
-        try:
-            dbc_paths = []
-            for item in dbcs:
-                dbc_paths.append(
-                    await _save_upload(item, run_id, "dbc", DBC_SUFFIXES, "DBC",
-                                       budget=budget))
-            trace_path = await _save_upload(trace, run_id, budget=budget)
-            dataid_path = None
-            if dataid is not None:
-                dataid_path = await _save_upload(
-                    dataid, run_id, allowed=DATAID_SUFFIXES, label="DataID",
-                    budget=budget)
-
-            config_data = _manual_config(config, dbc_paths, trace_path, dataid_path)
-            # A leading dot cannot survive safe_filename(), so an uploaded
-            # DataID file can never collide with (and be overwritten by) the
-            # server-generated run config.
-            config_path = upload_dir / ".canvouch-run-config.json"
-            await run_in_threadpool(
-                lambda: config_path.write_text(
-                    json.dumps(config_data, ensure_ascii=False),
-                    encoding="utf-8"))
-            # Validate before enqueueing so malformed section values are a 400,
-            # not a worker-side "服务器内部错误" after the client got a 202.
-            try:
-                load_config(str(config_path))
-            except (OSError, ValueError, TypeError) as exc:
-                raise HTTPException(400, f"配置无效: {exc}") from exc
-            project = _manual_project(upload_dir, config_path, dbc_paths)
-            result = enqueue(project, trace_path, trace_path.name, frame_limit,
-                             _parse_bool(only_failures), run_id, upload_dir)
-        except BaseException:
-            if not job_registry.get(run_id):
-                shutil.rmtree(upload_dir, ignore_errors=True)
             raise
         return result
 
@@ -667,24 +500,9 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
             raise HTTPException(404, "运行记录不存在或已过期,请重新校验")
         return comparison
 
-    @api.get("/api/runs/{run_id}/report.zip")
-    def run_report_zip(run_id: str) -> FileResponse:
-        """Download the report (main file + split parts) as one zip archive."""
-        lease = run_store.acquire_report_zip(run_id)
-        if lease is None:
-            raise HTTPException(404, "报告不存在或已过期,请重新校验")
-        try:
-            return FileResponse(
-                str(lease.path), media_type="application/zip",
-                filename=lease.download_name,
-                background=BackgroundTask(lease.release))
-        except Exception:
-            lease.release()
-            raise
-
     @api.get("/api/runs/{run_id}/{filename}.html")
     def run_report(run_id: str, filename: str) -> FileResponse:
-        """Download a report or split part while protecting it from eviction."""
+        """Download the run's single HTML report while protecting it from eviction."""
         lease = run_store.acquire_report(run_id, filename)
         if lease is None:
             raise HTTPException(404, "报告不存在或已过期,请重新校验")

@@ -26,8 +26,9 @@ Python 3.11 or newer is required.
 
 - **First-time Web UI trial:** start the UI, select `EXAMPLES / example`, and
   click `example.blf`. The bundled sample runs without uploading files.
-- **No project config:** use the Web UI's manual mode for a one-off check, or
-  create a starter config with `canvouch gen-config config.json`.
+- **No project config:** create a starter config with
+  `canvouch gen-config config.json`, or copy the agent prompt from the Web
+  UI's project card to have an assistant generate one from the DBC.
 
 ## 3. Run the bundled trace
 

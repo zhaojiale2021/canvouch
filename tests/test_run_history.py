@@ -81,7 +81,7 @@ def test_web_result_shape_is_summarised_and_compared(tmp_path):
     """The web payload uses flat counters/failures, not the CLI summary shape."""
     store = RunStore(tmp_path / "runs")
     failing = RunOutcome(
-        run_id="web-bad", created_at=time.time(), project_id="manual",
+        run_id="web-bad", created_at=time.time(), project_id="demo/basic",
         trace_name="t.blf",
         payload={"reports": [{
             "trace_path": "t.blf", "total_frames": 2, "check_total": 4,
@@ -90,7 +90,7 @@ def test_web_result_shape_is_summarised_and_compared(tmp_path):
                           "signal": "CRC_A", "algorithm": "crc"}],
         }]})
     clean = RunOutcome(
-        run_id="web-good", created_at=time.time() + 1, project_id="manual",
+        run_id="web-good", created_at=time.time() + 1, project_id="demo/basic",
         trace_name="t.blf",
         payload={"reports": [{
             "trace_path": "t.blf", "total_frames": 2, "check_total": 4,

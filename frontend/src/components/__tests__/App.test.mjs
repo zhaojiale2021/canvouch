@@ -7,7 +7,6 @@ import {
   cancelJob,
   fetchJob,
   fetchLimits,
-  fetchPresets,
   fetchProjects,
   verifySample,
 } from '../../api.js'
@@ -16,9 +15,7 @@ vi.mock('../../api.js', () => ({
   cancelJob: vi.fn(),
   fetchJob: vi.fn(),
   fetchLimits: vi.fn(),
-  fetchPresets: vi.fn(),
   fetchProjects: vi.fn(),
-  verifyManual: vi.fn(),
   verifySample: vi.fn(),
   verifyTrace: vi.fn(),
 }))
@@ -50,12 +47,11 @@ async function mountApp() {
       },
     ],
   })
-  fetchPresets.mockResolvedValue({ presets: [] })
   fetchLimits.mockResolvedValue({})
   const wrapper = mount(App, {
     global: {
       plugins: [ElementPlus],
-      stubs: { VersionPanel: true, ResultPanel: true, ManualOptionsForm: true },
+      stubs: { VersionPanel: true, ResultPanel: true },
     },
   })
   await flushPromises()

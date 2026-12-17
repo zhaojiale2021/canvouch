@@ -8,12 +8,10 @@ and a small cache of finished runs so the HTML report stays downloadable.
 from __future__ import annotations
 
 import json
-import re
 import secrets
 import shutil
 import threading
 import time
-import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -291,7 +289,7 @@ class RunOutcome:
 
 
 class ReportLease:  # pylint: disable=too-few-public-methods
-    """Keep a report and its split parts alive through response streaming."""
+    """Keep a report file alive through response streaming."""
 
     def __init__(self, store: RunStore, outcome: RunOutcome, path: Path,
                  download_name: str):
@@ -656,8 +654,6 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
 
     run_id = run_id or secrets.token_urlsafe(9)
     html_path = None
-    report_parts = 0
-    report_part_names: list[str] = []
     report_note = ""
     if report_dir is not None and reports:
         # One subdirectory per run keeps files isolated and cleanable together.
@@ -667,18 +663,11 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
             run_dir.mkdir(parents=True, exist_ok=True)
             report_note = write_html(reports[0], str(html_path), only_failures,
                                      max_sections=cfg.max_report_sections)
-            parts = _report_files(html_path)[1:]
-            report_parts = 1 + len(parts)
-            report_part_names = [html_path.name] + [part.name for part in parts]
-            if parts:
-                # Split parts cross-link by relative name; also ship one zip.
-                _write_report_zip(run_dir / f"{run_id}.zip",
-                                  [html_path] + parts)
         except OSError:
             html_path = None
             # Every file of this run lives in its own subdirectory — drop the
-            # partially written main file and chunks instead of leaking them
-            # until the next restart's purge.
+            # partially written main file instead of leaking it until the
+            # next restart's purge.
             shutil.rmtree(run_dir, ignore_errors=True)
             report_note = "HTML 报告写入失败（磁盘空间或输出目录权限不足），结果仍然可用。"
 
@@ -702,39 +691,15 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
         report_note=report_note,
     )
     if html_path is not None:
-        payload["report_parts"] = report_parts
-        urls = [f"/api/runs/{run_id}/{name}" for name in report_part_names]
-        if urls:
-            urls[0] = f"/api/runs/{run_id}/report.html"
-        payload["report_page_urls"] = urls
-        if report_parts > 1:
-            payload["report_zip_url"] = f"/api/runs/{run_id}/report.zip"
+        payload["report_parts"] = 1
+        payload["report_page_urls"] = [f"/api/runs/{run_id}/report.html"]
     return RunOutcome(run_id=run_id, created_at=time.time(), project_id=project.id,
                       trace_name=display_name, payload=payload, html_path=html_path)
-
-
-def _write_report_zip(zip_path: Path, files: list[Path]) -> None:
-    """Bundle the report main file and its split parts into one zip archive."""
-    tmp = zip_path.with_name(zip_path.name + ".tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as bundle:
-        for path in files:
-            bundle.write(path, arcname=path.name)
-    tmp.replace(zip_path)
 
 
 # ---------------------------------------------------------------------------
 # Run cache (finished runs, so the report stays downloadable)
 # ---------------------------------------------------------------------------
-
-def _report_files(html_path: Path) -> list[Path]:
-    """Report main file + split parts (``<stem>_p2.html``…) for deletion."""
-    pattern = re.compile(rf"{re.escape(html_path.stem)}_p(\d+)\.html$")
-    parts = sorted(
-        (int(m.group(1)), p)
-        for p in html_path.parent.glob(f"{html_path.stem}_p*.html")
-        if (m := pattern.search(p.name)))
-    return [html_path] + [p for _, p in parts]
-
 
 def _outcome_summary(outcome: "RunOutcome") -> dict:
     """Compact run metadata for the history list / compare header."""
@@ -813,8 +778,7 @@ class RunStore:
         server's cached reports.
 
         After a restart the run index is memory-only, so old reports are
-        unreachable anyway. Without the purge they accumulate forever — a
-        frame-unlimited big trace alone can produce a dozen 30MB split parts
+        unreachable anyway. Without the purge they accumulate forever
         (measured 2026-10-20: data/web/runs had grown to 11GB / 834 files).
         The marker guards against deleting files in a shared
         ``CANVOUCH_DATA_DIR`` that were not written by this store.
@@ -893,48 +857,23 @@ class RunStore:
         }
 
     def acquire_report(self, run_id: str, filename: str) -> ReportLease | None:
-        """Lease a report or split part atomically; ``None`` if absent."""
+        """Lease a report file atomically; ``None`` if absent."""
         with self._lock:
             outcome = self._runs.get(run_id)
             if outcome is None or not outcome.html_path:
                 return None
 
             path = outcome.html_path
-            # Match the download filename to the file for same-folder page links.
-            label = path.name
+            # Accept only the report URL; never another file in the directory.
             if filename not in ("report", path.stem):
-                match = re.fullmatch(rf"{re.escape(run_id)}_p(\d+)", filename)
-                if match is None:
-                    return None
-                try:
-                    part_no = int(match.group(1))
-                except ValueError:
-                    # Python refuses int() above ~4300 digits; that is a 404,
-                    # not a server error.
-                    return None
-                path = path.with_name(f"{run_id}_p{part_no}.html")
-                label = path.name
+                return None
 
             if not path.is_file():
                 return None
             outcome.last_access = time.time()
             outcome_key = id(outcome)
             self._active_leases[outcome_key] = self._active_leases.get(outcome_key, 0) + 1
-            return ReportLease(self, outcome, path, label)
-
-    def acquire_report_zip(self, run_id: str) -> ReportLease | None:
-        """Lease the prebuilt zip bundle of a run's report (main + parts)."""
-        with self._lock:
-            outcome = self._runs.get(run_id)
-            if outcome is None or not outcome.html_path:
-                return None
-            path = outcome.html_path.parent / f"{run_id}.zip"
-            if not path.is_file():
-                return None
-            outcome.last_access = time.time()
-            outcome_key = id(outcome)
-            self._active_leases[outcome_key] = self._active_leases.get(outcome_key, 0) + 1
-            return ReportLease(self, outcome, path, f"crc_report_{run_id}.zip")
+            return ReportLease(self, outcome, path, path.name)
 
     def release_report(self, outcome: RunOutcome) -> None:
         """Public report-lease release entry point."""
@@ -955,14 +894,13 @@ class RunStore:
             self._delete_outcome_reports(cleanup)
 
     def _delete_outcome_reports(self, outcome: RunOutcome) -> None:
-        """Delete all report parts and the per-run directory, if any."""
+        """Delete the report file and the per-run directory, if any."""
         if not outcome.html_path:
             return
-        for path in _report_files(outcome.html_path):
-            try:
-                path.unlink()
-            except OSError:
-                pass
+        try:
+            outcome.html_path.unlink()
+        except OSError:
+            pass
         parent = outcome.html_path.parent
         if parent != self.runs_dir and parent.is_dir():
             shutil.rmtree(parent, ignore_errors=True)

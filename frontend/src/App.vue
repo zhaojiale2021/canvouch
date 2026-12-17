@@ -127,7 +127,7 @@
                   v-if="frameMode === 'unlimited' && !onlyFailures"
                   class="muted"
                 >
-                  大 trace 逐帧报告很大，超上限会自动降级成只写失败帧。
+                  大 trace 报告会在单个 HTML 内分页加载，不截断数据。
                 </span>
               </div>
               <div class="option">
@@ -207,7 +207,7 @@
                 <span>校验结果</span>
                 <span class="muted mono">
                   {{ result.trace_name }} ·
-                  {{ resultProjectLabel(result.project_id) }}
+                  {{ result.project_id }}
                 </span>
               </div>
             </template>
@@ -234,7 +234,6 @@ import HistoryPanel from './components/HistoryPanel.vue'
 import E2eLab from './components/E2eLab.vue'
 import ProjectSelector from './components/ProjectSelector.vue'
 import { fetchLimits, verifySample, verifyTrace } from './api.js'
-import { resultProjectLabel } from './manualConfig.js'
 import { canRun } from './projects.js'
 import { useProjects } from './composables/useProjects.js'
 import { useUploads } from './composables/useUploads.js'
@@ -454,22 +453,8 @@ onMounted(() => {
   background: var(--el-color-primary);
   color: #fff;
 }
-.mode-bar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.selected-files {
-  margin-top: 10px;
-}
 .upload-text {
   color: var(--el-text-color-regular);
-}
-.dataid-upload {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--el-border-color-lighter);
 }
 .run-bar {
   display: flex;
@@ -509,12 +494,6 @@ onMounted(() => {
   .card-head .muted {
     width: 100%;
     margin-left: 30px;
-  }
-  .mode-bar {
-    align-items: flex-start;
-  }
-  .mode-bar > .muted {
-    width: 100%;
   }
   .run-bar {
     align-items: stretch;

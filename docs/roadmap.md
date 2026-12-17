@@ -16,8 +16,8 @@ it, and compare runs over time.
 | Signal discovery | Prefix/suffix regexes, bus markers, indexed instances, block-counter exclusion, custom YAML | High |
 | Algorithms | E2E P1/1A (BOTH/ALT/LOW/NIBBLE)/P2/P4/P5/P6/P7/P8/P11 (BOTH/NIBBLE)/P22, CRC8/16/32/64 presets, SUM8, SUM8/XOR-FF, XOR8/SEED, custom params, DBC-comment classification, per-message overrides/profiles | High |
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes, dropped-frame tolerance (`rc.max_gap`), timeout/cycle resync | High |
-| Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), JUnit XML / SARIF / baseline, self-contained HTML with byte highlighting, per-channel coverage, RC trend charts, split reports (all parts announced) | High |
-| Web | Project mode, manual upload with advanced JSON config and saved presets, sample traces, async jobs, cancel, token gate, upload caps, coverage table, run history + compare, version panel | High |
+| Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), JUnit XML / SARIF / baseline, single self-contained HTML with byte highlighting, per-channel coverage, RC trend charts, embedded on-demand pagination, cross-page search | High |
+| Web | Project mode with copyable agent prompt, sample traces, E2E lab, single-file paginated reports, async jobs, cancel, token gate, upload caps, coverage table, run history + compare, version panel | High |
 | Engineering | Automated regression tests, 80 % coverage gate, pylint, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release | High |
 
 Known weak spots (from the 2026-11-20 review) are listed in
@@ -95,7 +95,7 @@ candidates by pass rate and coverage.
 - Acceptance: a trace whose second channel starts after the sampling window is
   either verified or reported as unverified — never silently clean.
 
-### N5. ✅ Web manual mode: advanced config
+### N5. ✅ Web manual mode: advanced config (retired 2026-12)
 
 - Advanced JSON panel for `crc.custom`, `crc.overrides`, `crc.profiles`,
   `crc.range_overrides`, `crc.skip`.
@@ -103,6 +103,9 @@ candidates by pass rate and coverage.
   with a compare view.
 - Acceptance: every config key the CLI accepts can be expressed from the web
   page (paths excluded by design).
+- Retired in 2026-12: the manual upload form and `/api/verify-manual` were
+  removed; the project card now offers a copyable agent prompt to generate
+  `config.json`, and run history/compare remains.
 
 ## Next — trust and resource limits
 
@@ -166,7 +169,7 @@ ranked roughly by value to the current verifier workflow.
 | Coverage diagnostics | partial | | ✅ | |
 | JSON output | ✅ | docs | | |
 | JUnit / SARIF / baseline | | | ✅ | |
-| Web manual advanced config | | | ✅ | |
+| Web manual advanced config (removed 2026-12) | | | ✅ | |
 | Run history / compare | | | ✅ | |
 | ARXML import | | | | ◻ |
 | Batch dashboard | | | | ◻ |
@@ -181,7 +184,8 @@ No items remain from the 2026-11-20 review. The 2026-12-08 pass fixed the
 chunked-upload pre-check, unbounded run payloads, lossy DataID collisions,
 sum-range widening, unsupported-profile fallthrough, example availability for
 pip installs, PR dependency review, the POSIX hook installer and the generated
-config preset; N5 closed the last item (web manual advanced config).
+config preset; N5 closed the last item (web manual advanced config, later
+replaced by the copyable agent prompt in 2026-12).
 
 ## Non-goals
 

@@ -102,7 +102,7 @@ class TestVerifyFlags:
         assert "Use only one" in result.output
 
     def test_frame_ids_accept_whitespace_and_semicolons(self):
-        """The CLI accepts the same separators as the manual-upload form."""
+        """The CLI accepts comma, space and semicolon frame-id separators."""
         result = CliRunner().invoke(cli, [
             "verify", "--dbc", str(EXAMPLE / "dbc"),
             "--trace", str(EXAMPLE / "trace" / "example.blf"),
