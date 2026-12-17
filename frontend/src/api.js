@@ -162,10 +162,6 @@ export async function downloadReport(url, fallbackName = 'crc_report.html') {
   setTimeout(() => URL.revokeObjectURL(href), 0)
 }
 
-export function fetchPresets() {
-  return request('/api/presets')
-}
-
 /** 内置 E2E Profile 列表(Web E2E 实验室用)。 */
 export function fetchE2EProfiles() {
   return request('/api/e2e-profiles')
@@ -180,7 +176,7 @@ export function runE2ELab(payload) {
   })
 }
 
-/** 服务端限额(上传大小 / 单请求总大小 / DBC 个数 / 手动模式默认帧数)。 */
+/** 服务端限额（单文件上传大小 / 单请求总大小）。 */
 export function fetchLimits() {
   return request('/api/limits')
 }
@@ -225,30 +221,6 @@ export function verifySample({
   form.append('max_frames', maxFrames === null ? '' : String(maxFrames))
   form.append('only_failures', onlyFailures ? 'true' : 'false')
   return uploadRequest('/api/verify-sample', form, { onProgress, signal })
-}
-
-/**
- * 手动模式:上传 DBC(+ 可选 DataID)和 trace,并提交页面上填写的 config。
- * `config` 必须是普通对象,服务端会覆盖其中的所有路径字段。
- */
-export function verifyManual({
-  dbcs,
-  trace,
-  dataid = null,
-  config,
-  maxFrames = null,
-  onlyFailures = false,
-  onProgress,
-  signal,
-}) {
-  const form = new FormData()
-  dbcs.forEach((file) => form.append('dbcs', file))
-  form.append('trace', trace)
-  if (dataid) form.append('dataid', dataid)
-  form.append('config', JSON.stringify(config || {}))
-  form.append('max_frames', maxFrames === null ? '' : String(maxFrames))
-  form.append('only_failures', onlyFailures ? 'true' : 'false')
-  return uploadRequest('/api/verify-manual', form, { onProgress, signal })
 }
 
 /** Read the current state and progress of an asynchronous verification job. */

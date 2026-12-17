@@ -16,14 +16,12 @@
 
 ---
 
-| 项目配置校验 | 手动上传 DBC / trace |
+| 项目配置校验 | E2E 实验室 |
 | --- | --- |
-| ![项目选择与 trace 上传](../screenshots/web-ui.png) | ![手动上传 DBC、trace 和 DataID](../screenshots/web-ui-manual.png) |
-| **手动校验选项** | **E2E 实验室** |
-| ![CRC 与范围选项](../screenshots/web-ui-manual-config.png) | ![E2E Profile 与 PDU 保护实验室](../screenshots/e2e-lab.png) |
+| ![项目选择与 trace 上传](../screenshots/web-ui.png) | ![E2E Profile 与 PDU 保护实验室](../screenshots/e2e-lab.png) |
 | **通过结果** | **失败诊断** |
 | ![校验通过汇总](../screenshots/web-ui-result.png) | ![CRC 与滚动计数器失败明细](../screenshots/web-ui-failure.png) |
-| **自包含 HTML 报告** | |
+| **自包含 HTML 报告（单文件内嵌分页）** | |
 | ![含帧明细和趋势图的 HTML 报告](../screenshots/report.png) | |
 
 ---
@@ -99,7 +97,8 @@ docker run --rm -p 8000:8000 canvouch
 创建 GitHub Release（PyPI trusted publisher 需在仓库设置里配置一次）。
 
 wheel 不包含 `examples/`。只执行 `pip install canvouch[web]` 时项目列表为空：
-用网页版的手动上传模式，或把 `CANVOUCH_PROJECTS_DIR` 指向项目目录。
+把 `CANVOUCH_PROJECTS_DIR` 指向项目目录（每个项目含 `config.json` 及其引用的 DBC/DataID/trace），
+或在项目卡片里复制 AI 助手的提示词来生成配置。
 
 ## 🌐 网页版
 
@@ -108,10 +107,13 @@ wheel 不包含 `examples/`。只执行 `pip install canvouch[web]` 时项目列
 # 浏览器打开 http://127.0.0.1:8000
 ```
 
-两种用法：选择**项目 id**，或切到**手动模式**上传 DBC + trace（可选 DataID 文件），
-再在页面上填写算法、CRC 范围、DataID 布局、帧过滤等配置。项目详情里的示例 trace
-可以直接点选校验，不需要先下载再上传。浏览器只提交项目 id 或上传文件，路径始终在
-服务端解析。项目从 `projects/` 扫描（不存在时用 `examples/`，可用
+选择**项目 id** 并上传 trace，或一键校验项目自带的示例 trace，不需要先下载再上传。
+项目卡片里还可以复制一段提示词，让 AI 助手根据 DBC 生成 `config.json`。
+浏览器只提交项目 id 或上传文件，路径始终在服务端解析。**E2E 实验室**标签页提供
+Profile 画廊、可编辑字节网格、protect/verify 和 CRC 逐步寄存器视图。报告始终是
+单个自包含 HTML 文件：大报告在文件内分页（gzip 页内嵌、按需渲染，不截断数据），
+搜索可跨页。运行历史卡片可对比两次已完成校验（`GET /api/runs`）。
+项目从 `projects/` 扫描（不存在时用 `examples/`，可用
 `CANVOUCH_PROJECTS_DIR` 覆盖）。Vue 前端产物 `webapp/static/dist` 已提交，部署机
 无需 Node。启动脚本默认仅监听 `127.0.0.1`；可传入 host 参数或设置 `CANVOUCH_WEB_HOST`
 显式开放局域网访问。网页版默认没有认证；设置 `CANVOUCH_API_TOKEN` 后所有
@@ -131,7 +133,7 @@ wheel 不包含 `examples/`。只执行 `pip install canvouch[web]` 时项目列
 | **E2E Profile 校验** | Profile 5（CRC16/CCITT，DataID 追加，字节交换）、Profile 1/1A BOTH/ALT/LOW/NIBBLE（CRC8/SAE-J1850-ZERO）、Profile 2（CRC8/H2F，16 字节 DataIDList 按计数器索引）、Profile 4（CRC32/AUTOSAR，显式 DataID）、Profile 6（CRC16/CCITT，DataID 高字节在前追加）、Profile 7（CRC64/AUTOSAR，显式 32 位 DataID）、Profile 8（CRC32/AUTOSAR，显式 4/4/4/4 头）、Profile 11 BOTH/NIBBLE、Profile 22（CRC8/H2F + DataIDList）；其余 Profile 号会被跳过而不是猜测 |
 | **非 CRC 校验和** | SUM8、SUM8/XOR-FF、XOR8/SEED，可按 DBC 注释逐报文选择 |
 | **多种 trace 格式** | BLF、ASC、MF4/MDF4、TRC、CSV、LOG、SQLite（MF4/MDF4 需要 `python-can[mf4]`） |
-| **大 trace** | 流式校验、CRC 引擎缓存、RC 趋势图抽稀、报告体积上限保护 |
+| **大 trace** | 流式校验、CRC 引擎缓存、RC 趋势图抽稀、单 HTML 内嵌分页按需渲染（不截断数据） |
 | **CI 门禁** | `--fail-on-failure` / `--min-pass-rate`；帧上限截断一定会提示 |
 | **DataID 表** | `.xlsx`、旧版 `.xls` 与预处理 JSON；列布局由 YAML 命名映射提供 |
 | **结果可复现** | CLI 与网页版共用同一个 runner（`crc_checker/verify/runner.py`） |

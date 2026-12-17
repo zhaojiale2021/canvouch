@@ -28,8 +28,7 @@ from crc_checker.verify.engine import VerifyEngine
 from crc_checker.verify.models import VerifyReport, VerifyVerdict
 from crc_checker.verify.runner import RunnerError, build_protection_map, run_config
 from webapp.catalog import get_project, scan_projects
-from webapp.main import (MAX_DBC_UPLOADS, create_app,
-                         max_upload_bytes, safe_filename)
+from webapp.main import create_app, max_upload_bytes, safe_filename
 from webapp.service import (JobRegistry, RunError, RunStore, RunOutcome,
                             report_to_dict, resolve_max_frames)
 from webapp.version import DeploymentVersion, read_revision
@@ -357,48 +356,47 @@ class TestServiceHelpers:
         assert isinstance(stored.payload["reports"][0]["failures"], list)
         assert not stored.payload["reports"][0]["failures"]
 
-    def test_run_store_removes_split_parts_on_evict(self, tmp_path):
-        """Evicting a run also removes its split parts (deleting only the
-        main file would leave the parts on disk forever).
-        """
-        store = RunStore(tmp_path, max_runs=1)
-        for part in ("r0.html", "r0_p2.html", "r0_p3.html"):
-            (tmp_path / part).write_text("x", encoding="utf-8")
-        store.add(RunOutcome(run_id="r0", created_at=0.0, project_id="p",
-                             trace_name="t", payload={}, html_path=tmp_path / "r0.html"))
-        store.add(RunOutcome(run_id="r1", created_at=1.0, project_id="p",
-                             trace_name="t", payload={}))
-        assert not list(tmp_path.glob("*.html"))
-
-    def test_report_lease_defers_cleanup_until_last_release(self, tmp_path):
-        """An evicted report and its split parts remain until every lease closes."""
+    def test_run_store_removes_report_on_evict(self, tmp_path):
+        """Evicting a run removes its report file and per-run directory."""
         store = RunStore(tmp_path, max_runs=1)
         run_dir = tmp_path / "r0"
         run_dir.mkdir()
         report = run_dir / "r0.html"
-        part = run_dir / "r0_p2.html"
+        report.write_text("x", encoding="utf-8")
+        store.add(RunOutcome(run_id="r0", created_at=0.0, project_id="p",
+                             trace_name="t", payload={}, html_path=report))
+        store.add(RunOutcome(run_id="r1", created_at=1.0, project_id="p",
+                             trace_name="t", payload={}))
+        assert not run_dir.exists()
+        assert not list(tmp_path.glob("*.html"))
+
+    def test_report_lease_defers_cleanup_until_last_release(self, tmp_path):
+        """An evicted report remains until every lease closes."""
+        store = RunStore(tmp_path, max_runs=1)
+        run_dir = tmp_path / "r0"
+        run_dir.mkdir()
+        report = run_dir / "r0.html"
         report.write_text("main", encoding="utf-8")
-        part.write_text("part", encoding="utf-8")
         store.add(RunOutcome(run_id="r0", created_at=0.0, project_id="p",
                              trace_name="t", payload={}, html_path=report))
 
         first = store.acquire_report("r0", "report")
-        second = store.acquire_report("r0", "r0_p2")
+        second = store.acquire_report("r0", "r0")
         assert first is not None and second is not None
-        assert first.path == report and second.path == part
+        assert first.path == report and second.path == report
         store.add(RunOutcome(run_id="r1", created_at=time.time() + 1,
                              project_id="p", trace_name="t", payload={}))
         assert store.get("r0") is None
-        assert report.is_file() and part.is_file()
+        assert report.is_file()
 
         first.release()
         first.release()  # release is idempotent
-        assert report.is_file() and part.is_file()
+        assert report.is_file()
         second.release()
         assert not run_dir.exists()
 
     def test_report_lease_rejects_bad_names_and_missing_files(self, tmp_path):
-        """Only a valid main or an existing split file can be leased."""
+        """Only the run's own report name can be leased."""
         store = RunStore(tmp_path, max_runs=1)
         report = tmp_path / "r0" / "r0.html"
         report.parent.mkdir()
@@ -551,6 +549,7 @@ class TestApi:
         assert [p.name for p in run_dir.glob("*.html")] == [f"{run_id}.html"]
         # Unknown part names (traversal / made-up) are still rejected.
         assert client.get(f"/api/runs/{run_id}/{run_id}_p2.html").status_code == 404
+        assert client.get(f"/api/runs/{run_id}/report.zip").status_code == 404
         assert client.get(f"/api/runs/{run_id}/..%2F..%2Fetc.html").status_code == 404
         # Parts of another run must not be reachable via this run's URL (directory isolation)
         assert client.get(f"/api/runs/{run_id}/otherrun.html").status_code == 404
@@ -723,18 +722,8 @@ class TestStartupLogging:
         assert logger.filter(record)
 
 
-class TestManualApi:
-    """Manual upload mode: DBC + trace + a page-filled config."""
-    @staticmethod
-    def _post(client, config, trace=EXAMPLE_TRACE, dataid=None):
-        dbc_path = EXAMPLE_DIR / "dbc" / "network.dbc"
-        files = [("dbcs", (dbc_path.name, dbc_path.read_bytes())),
-                 ("trace", (trace.name, trace.read_bytes()))]
-        if dataid is not None:
-            files.append(("dataid", (dataid.name, dataid.read_bytes())))
-        return client.post("/api/verify-manual",
-                           data={"config": json.dumps(config)},
-                           files=files)
+class TestPresetsApi:  # pylint: disable=too-few-public-methods
+    """Built-in presets endpoint."""
 
     def test_presets_endpoint(self, client):
         """GET /api/presets lists built-in algorithms with validation status."""
@@ -745,100 +734,6 @@ class TestManualApi:
         assert item["width"] == 8
         assert item["validated"] is True
 
-    def test_manual_verify_with_preset_and_dataid(self, client):
-        """Uploaded DBC + trace + DataID run through the shared runner."""
-        config = {
-            "crc": {"preset": "CRC8/SAE-J1850", "auto_classify": True,
-                    "profile_by_width": True},
-            "range": {"mode": "exclude_crc"},
-            "dataid": {"position": "prepend", "byte_order": "lo_hi",
-                       "mapping": "hi_lo_two_cols"},
-            "filter": {"max_frames": 1500},
-        }
-        response = self._post(client, config, dataid=EXAMPLE_DIR / "dbc" / "dataid.json")
-        assert response.status_code == 202, response.text
-        body = wait_for_result(client, response)
-        assert body["project_id"] == "manual"
-        assert body["project"]["name"] == "手动配置"
-        assert body["setup"]["dbc_names"] == ["network.dbc"]
-        assert body["setup"]["dataid_entries"] > 0
-        assert body["reports"][0]["total_frames"] > 0
-
-    def test_manual_dataid_named_config_is_not_overwritten(self, client, tmp_path):
-        """An uploaded DataID literally named config.json must survive.
-
-        The server writes its generated run config next to the uploads; a
-        leading-dot name ensures the two can never collide.
-        """
-        dataid = tmp_path / "config.json"
-        dataid.write_bytes((EXAMPLE_DIR / "dbc" / "dataid.json").read_bytes())
-        config = {"crc": {"preset": "CRC8/SAE-J1850", "auto_classify": True},
-                  "filter": {"max_frames": 200}}
-        response = self._post(client, config, dataid=dataid)
-        assert response.status_code == 202, response.text
-        body = wait_for_result(client, response)
-        assert body["setup"]["dataid_entries"] > 0
-
-    def test_manual_rejects_malformed_section_types(self, client):
-        """Nested type errors are a 400 at submit, not a worker-side 500."""
-        response = self._post(client, {"crc": {"profiles": [1]}})
-        assert response.status_code == 400
-        assert "crc.profiles" in response.json()["detail"]
-
-    def test_manual_rejects_enum_type_errors(self, client):
-        """Unhashable enum values are a 400, not a worker-side TypeError."""
-        response = self._post(client, {"range": {"mode": []}})
-        assert response.status_code == 400
-        assert "range.mode" in response.json()["detail"]
-
-    def test_manual_rejects_browser_paths(self, client):
-        """Path fields only come from uploads; hand-written config traces are rejected."""
-        response = self._post(client, {"traces": ["C:/secret.blf"]})
-        assert response.status_code == 400
-        assert "traces" in response.json()["detail"]
-
-    def test_manual_rejects_wrong_upload_type(self, client):
-        """DBC upload slots must be .dbc files."""
-        response = client.post("/api/verify-manual", data={"config": "{}"},
-                               files=[("dbcs", ("network.txt", b"x")),
-                                      ("trace", (EXAMPLE_TRACE.name,
-                                                 EXAMPLE_TRACE.read_bytes()))])
-        assert response.status_code == 400
-        assert "network.txt" in response.json()["detail"]
-
-    def test_manual_rejects_too_many_dbcs(self, client):
-        """The server enforces the same 10-DBC cap as the page."""
-        dbc_bytes = (EXAMPLE_DIR / "dbc" / "network.dbc").read_bytes()
-        files = [("dbcs", (f"n{i}.dbc", dbc_bytes)) for i in range(11)]
-        files.append(("trace", (EXAMPLE_TRACE.name, EXAMPLE_TRACE.read_bytes())))
-        response = client.post("/api/verify-manual", data={"config": "{}"},
-                               files=files)
-        assert response.status_code == 400
-        assert "最多" in response.json()["detail"]
-
-    def test_manual_rejects_unknown_preset(self, client):
-        """An unknown preset is a 400 at request time, not a worker 500."""
-        files = [
-            ("dbcs", ("network.dbc",
-                      (EXAMPLE_DIR / "dbc" / "network.dbc").read_bytes())),
-            ("trace", (EXAMPLE_TRACE.name, EXAMPLE_TRACE.read_bytes())),
-        ]
-        response = client.post(
-            "/api/verify-manual",
-            data={"config": json.dumps({"crc": {"preset": "CRC9/NOPE"}})},
-            files=files)
-        assert response.status_code == 400
-        assert "未知的 CRC 算法" in response.json()["detail"]
-
-    def test_manual_does_not_leak_uploads(self, client):
-        """The run's upload directory is deleted afterwards (the report
-        lives in the RunStore's own directory).
-        """
-        response = self._post(client, {"filter": {"max_frames": 100}})
-        body = wait_for_result(client, response)
-        run_id = body["run_id"]
-        assert not (client.app.state.uploads_dir / run_id).exists()
-
 
 # ---------------------------------------------------------------------------
 # Server limits + hardening
@@ -848,11 +743,12 @@ class TestLimitsEndpoint:
     """GET /api/limits — the page must follow the server's caps, not hardcode them."""
 
     def test_limits_exposed(self, client):
-        """The payload carries upload cap, DBC limit and the frame default."""
+        """The payload carries the upload caps and no retired manual fields."""
         body = client.get("/api/limits").json()
-        assert body["max_upload_mb"] == max_upload_bytes() // (1024 * 1024)
-        assert body["max_dbc_files"] == MAX_DBC_UPLOADS
-        assert body["manual_default_frames"] == DEFAULT_MAX_FRAMES
+        assert body == {
+            "max_upload_mb": max_upload_bytes() // (1024 * 1024),
+            "max_request_mb": body["max_request_mb"],
+        }
 
     def test_upload_cap_override_is_visible(self, client, monkeypatch):
         """Changing the cap via the env var changes what the API reports."""
@@ -1239,7 +1135,6 @@ class TestWebHardening:
         """The page renders the aggregate request cap from /api/limits."""
         payload = client.get("/api/limits").json()
         assert payload["max_request_mb"] >= payload["max_upload_mb"]
-        assert payload["max_dbc_files"] == MAX_DBC_UPLOADS
 
     def test_api_token_gates_every_api_call(self, client, monkeypatch):
         """CANVOUCH_API_TOKEN protects /api/* and accepts both header forms."""
@@ -1262,30 +1157,25 @@ class TestWebHardening:
 
     def test_oversized_content_length_is_rejected_before_parsing(
             self, client, monkeypatch):
-        """Both upload endpoints reject a declared oversized body early."""
+        """The upload endpoint rejects a declared oversized body early."""
         monkeypatch.setenv("CANVOUCH_MAX_REQUEST_MB", "1")
-        for path in ("/api/verify-manual", "/api/verify"):
-            response = client.post(
-                path,
-                content=b"x" * (1024 * 1024 + 1024),
-                headers={"Content-Type": "multipart/form-data; boundary=x"},
-            )
-            assert response.status_code == 413, path
-            assert "总大小" in response.json()["detail"]
-
-    def test_aggregate_upload_budget_rejects_many_large_files(
-            self, client, monkeypatch):
-        """Several individually-legal uploads can still exceed the request cap."""
-        monkeypatch.setenv("CANVOUCH_MAX_REQUEST_MB", "1")
-        blob = b"x" * (600 * 1024)
         response = client.post(
-            "/api/verify-manual",
-            files=[
-                ("dbcs", ("a.dbc", blob, "application/octet-stream")),
-                ("dbcs", ("b.dbc", blob, "application/octet-stream")),
-                ("trace", ("t.blf", b"trace", "application/octet-stream")),
-            ],
-            data={"config": "{}"},
+            "/api/verify",
+            content=b"x" * (1024 * 1024 + 1024),
+            headers={"Content-Type": "multipart/form-data; boundary=x"},
+        )
+        assert response.status_code == 413
+        assert "总大小" in response.json()["detail"]
+
+    def test_aggregate_upload_budget_rejects_oversized_request(
+            self, client, monkeypatch):
+        """A file under the per-file cap can still exceed the request cap."""
+        monkeypatch.setenv("CANVOUCH_MAX_REQUEST_MB", "1")
+        blob = b"x" * (1024 * 1024 + 1024)
+        response = client.post(
+            "/api/verify",
+            data={"project_id": EXAMPLE_PROJECT},
+            files=[("file", ("big.blf", blob, "application/octet-stream"))],
         )
         assert response.status_code == 413
         assert "总大小" in response.json()["detail"]

@@ -123,40 +123,14 @@
     </el-card>
 
     <div class="toolbar">
-      <template v-if="result.report_parts > 1">
-        <el-select
-          v-model="reportPage"
-          class="report-page-select"
-          aria-label="选择报告页"
-        >
-          <el-option
-            v-for="pageNo in result.report_parts"
-            :key="pageNo"
-            :label="`第 ${pageNo} / ${result.report_parts} 页`"
-            :value="pageNo"
-          />
-        </el-select>
-        <el-button type="primary" @click="openReportPage">
-          下载本页 HTML
-        </el-button>
-        <el-button v-if="result.report_zip_url" @click="openReportZip">
-          打包下载全部（{{ result.report_parts }} 页）
-        </el-button>
-        <span class="muted">
-          每页一个独立
-          HTML；逐页下载到同一文件夹后，可用顶部导航翻页和跨页搜索。
-        </span>
-      </template>
-      <template v-else>
-        <el-button
-          type="primary"
-          :disabled="!result.report_url"
-          @click="openReportPage"
-        >
-          下载 HTML 报告
-        </el-button>
-        <span class="muted">报告含逐帧十六进制视图与 CRC/RC 字节高亮。</span>
-      </template>
+      <el-button
+        type="primary"
+        :disabled="!result.report_url"
+        @click="openReportPage"
+      >
+        下载 HTML 报告
+      </el-button>
+      <span class="muted">报告含逐帧十六进制视图与 CRC/RC 字节高亮。</span>
     </div>
 
     <!-- 有效采样点走共享 defs marker(与 HTML 报告同一颗),整页只定义一次 -->
@@ -462,7 +436,6 @@ const props = defineProps({
 const failureSearch = ref('')
 const onlyFailingFrames = ref(false)
 const chartsVisible = ref(false)
-const reportPage = ref(1)
 
 const report = computed(() => props.result?.reports?.[0] || null)
 // 后端会按结果体积上限裁剪明细(failures/frames 可能被整个省略),
@@ -559,25 +532,13 @@ function rateClass(rate, total = 1) {
   return rate >= 1 ? 'pass' : 'fail'
 }
 
-async function downloadUrl(url) {
-  if (!url) return
+async function openReportPage() {
+  if (!props.result.report_url) return
   try {
-    await downloadReport(url)
+    await downloadReport(props.result.report_url)
   } catch (err) {
     ElMessage.error(err.message)
   }
-}
-
-function openReportPage() {
-  const urls = props.result.report_page_urls
-  const url =
-    (Array.isArray(urls) && urls[reportPage.value - 1]) ||
-    props.result.report_url
-  downloadUrl(url)
-}
-
-function openReportZip() {
-  downloadUrl(props.result.report_zip_url)
 }
 </script>
 
@@ -669,9 +630,6 @@ function openReportZip() {
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 12px;
-}
-.report-page-select {
-  width: 140px;
 }
 .setup {
   margin-bottom: 16px;

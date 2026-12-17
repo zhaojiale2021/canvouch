@@ -17,14 +17,12 @@ DBC-aware CAN bus CRC / rolling-counter verification for BLF, ASC, MF4 and TRC t
 
 ---
 
-| Project-based workflow | Manual DBC / trace uploads |
+| Project-based workflow | E2E Lab |
 | --- | --- |
-| ![Project selection and trace upload](docs/screenshots/web-ui.png) | ![Manual DBC, trace and DataID upload](docs/screenshots/web-ui-manual.png) |
-| **Manual verification options** | **E2E Lab** |
-| ![Manual CRC and range options](docs/screenshots/web-ui-manual-config.png) | ![E2E profile and PDU protection lab](docs/screenshots/e2e-lab.png) |
+| ![Project selection and trace upload](docs/screenshots/web-ui.png) | ![E2E profile and PDU protection lab](docs/screenshots/e2e-lab.png) |
 | **Passing result** | **Failure diagnosis** |
 | ![Passing verification summary](docs/screenshots/web-ui-result.png) | ![CRC and rolling-counter failure details](docs/screenshots/web-ui-failure.png) |
-| **Self-contained HTML report** | |
+| **Self-contained HTML report (single file, internal pagination)** | |
 | ![HTML report with frame details and trends](docs/screenshots/report.png) | |
 
 ---
@@ -124,8 +122,9 @@ Release with generated notes (the PyPI trusted publisher must be configured once
 in the repository settings).
 
 The wheel does not bundle `examples/`. After a bare `pip install canvouch[web]`
-the project list starts empty: use the page's manual upload mode, or point
-`CANVOUCH_PROJECTS_DIR` at a directory of projects.
+the project list starts empty: point `CANVOUCH_PROJECTS_DIR` at a directory of
+projects (each with a `config.json` and its DBC/DataID/trace files), or use the
+copyable agent prompt in the project card to generate one.
 
 ## 🌐 Web version
 
@@ -134,15 +133,15 @@ the project list starts empty: use the page's manual upload mode, or point
 # http://127.0.0.1:8000
 ```
 
-Two ways to run: pick a **project id**, or switch to **manual mode** and upload
-DBC file(s) + a trace (plus an optional DataID file), then fill in the config
-options (algorithm, range, DataID layout, filters) on the page. A project's
-bundled sample traces are one click away — no download-then-upload detour.
+Pick a **project id** and upload a trace, or run one of the project's bundled
+sample traces with one click — no download-then-upload detour. The project card
+also offers a copyable agent prompt for generating a `config.json` from a DBC.
 The browser only sends project ids or uploaded files; paths stay server-side.
-Manual mode has an advanced JSON panel for every non-path config key
-(`crc.custom` / `overrides` / `profiles` / `range_overrides` / `skip`, `rc`
-thresholds, …), named configurations saved in the browser's localStorage, and a
-run-history view that compares two finished runs (`GET /api/runs`).
+The **E2E Lab** tab provides a profile gallery, editable byte grid,
+protect/verify and step-by-step CRC register view. Reports are always one
+self-contained HTML file: large reports paginate internally (embedded gzip
+pages rendered on demand, never truncated), with cross-page search. A
+run-history view compares two finished runs (`GET /api/runs`).
 Set `CANVOUCH_API_TOKEN` to require `X-API-Token` (or `Authorization: Bearer`)
 on every `/api/*` call; the value is entered in the UI's version dialog and kept
 in the browser's localStorage. Upload caps: 200 MB per file and 400 MB per
@@ -165,7 +164,7 @@ Server environment variables use the `CANVOUCH_` prefix (`CANVOUCH_DATA_DIR`, `C
 | **Verify E2E profiles** | Profile 1/1A BOTH/ALT/LOW/NIBBLE (CRC8/SAE-J1850-ZERO), Profile 2 (CRC8/H2F + 16-byte DataIDList), Profile 4 (CRC32/AUTOSAR, explicit DataID), Profile 5 (CRC16/CCITT, DataID append, byte swap), Profile 6 (CRC16/CCITT, DataID append hi/lo), Profile 7 (CRC64/AUTOSAR, explicit 32-bit DataID), Profile 8 (CRC32/AUTOSAR, explicit 4/4/4/4 header), Profile 11 BOTH/NIBBLE and Profile 22 (CRC8/H2F + DataIDList); other profile numbers are skipped rather than guessed |
 | **Non-CRC checksums** | SUM8, SUM8/XOR-FF, XOR8/SEED, selected per message from DBC comments |
 | **Many trace formats** | BLF, ASC, MF4/MDF4, TRC, CSV, LOG and SQLite via python-can (MF4/MDF4 via the `python-can[mf4]` extra) |
-| **Big traces** | Streaming verification, cached CRC engines, decimated RC trend charts, report size guard |
+| **Big traces** | Streaming verification, cached CRC engines, decimated RC trend charts, single-file report with embedded on-demand pages (never truncated) |
 | **CI gating** | `--fail-on-failure` / `--min-pass-rate`; the frame cap is never silent |
 | **DataID tables** | `.xlsx`, legacy `.xls` and preprocessed JSON; named column layouts from YAML |
 | **Reproducible results** | CLI and web share one runner (`crc_checker/verify/runner.py`) |

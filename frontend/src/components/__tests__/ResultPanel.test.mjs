@@ -316,26 +316,11 @@ describe('ResultPanel', () => {
     wrapper.unmount()
   })
 
-  it('多页报告可逐页下载,同时保留打包下载', () => {
-    const result = makeResult()
-    result.report_parts = 3
-    result.report_zip_url = '/api/runs/demo/report.zip'
-    result.report_page_urls = [
-      '/api/runs/demo/report.html',
-      '/api/runs/demo/demo_p2.html',
-      '/api/runs/demo/demo_p3.html',
-    ]
-    const wrapper = mountPanel(result)
-    expect(wrapper.text()).toContain('下载本页 HTML')
-    expect(wrapper.text()).toContain('打包下载全部（3 页）')
-    expect(wrapper.text()).toContain('跨页搜索')
-    wrapper.unmount()
-  })
-
-  it('单页报告下载按钮保持原有文案', () => {
+  it('始终提供单个 HTML 报告下载按钮', () => {
     const wrapper = mountPanel(makeResult())
     expect(wrapper.text()).toContain('下载 HTML 报告')
     expect(wrapper.text()).not.toContain('下载本页 HTML')
+    expect(wrapper.text()).not.toContain('打包下载全部')
     wrapper.unmount()
   })
 
