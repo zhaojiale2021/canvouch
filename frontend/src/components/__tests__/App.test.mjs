@@ -84,6 +84,14 @@ describe('App async verification', () => {
     vi.useRealTimers()
   })
 
+  it('shows the verification/E2E tabs without the old manual upload mode', async () => {
+    const wrapper = await mountApp()
+    expect(wrapper.text()).toContain('项目校验')
+    expect(wrapper.text()).toContain('E2E 实验室')
+    expect(wrapper.text()).not.toContain('手动上传 DBC')
+    wrapper.unmount()
+  })
+
   it('shows processed-frame progress and focuses the result on success', async () => {
     fetchJob
       .mockResolvedValueOnce({

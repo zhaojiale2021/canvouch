@@ -73,6 +73,9 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
     length_field: tuple[int, int] | None = None   # (offset, size) of the length field
     dataid_field: tuple[int, int] | None = None   # (offset, size) of the explicit DataID
     dataid_nibble_offset: int = -1     # byte whose high nibble carries the DataID nibble
+    # >= 0: payload byte outside the protected range that still feeds the
+    # CRC, appended after the range bytes (vendor P05 radar variant).
+    trailer_byte: int = -1
     byte_swap: bool = False            # swap computed CRC bytes before compare
     range_mode: str = ""               # "" = inherit | exclude_crc | custom_range
     range_start: int = 0
@@ -121,6 +124,7 @@ class E2EProfile:  # pylint: disable=too-many-instance-attributes
             "length_field": self.length_field,
             "dataid_field": self.dataid_field,
             "dataid_nibble_offset": self.dataid_nibble_offset,
+            "trailer_byte": self.trailer_byte,
             "crc_byte_swap": self.byte_swap,
         }
 
@@ -132,7 +136,7 @@ _PROFILE_FIELDS = frozenset(
 
 _INT_PROFILE_FIELDS = frozenset({"crc_width", "range_start", "range_end",
                                  "dataid_list_index_byte", "header_crc_offset",
-                                 "dataid_nibble_offset"})
+                                 "dataid_nibble_offset", "trailer_byte"})
 _BOOL_PROFILE_FIELDS = frozenset({"byte_swap", "dataid_in_crc", "range_from_crc"})
 _FIELD_RANGE_FIELDS = frozenset({"length_field", "dataid_field"})
 _ENUM_PROFILE_FIELDS = {
@@ -152,7 +156,7 @@ def _validate_profile_value(key: str, field_name: str, value) -> None:  # pylint
         if field_name in ("range_start", "header_crc_offset") and value < 0:
             raise ValueError(f"{label} must be >= 0")
         if field_name in ("range_end", "dataid_list_index_byte",
-                          "dataid_nibble_offset") and value < -1:
+                          "dataid_nibble_offset", "trailer_byte") and value < -1:
             raise ValueError(f"{label} must be >= -1")
         if field_name == "crc_width" and value <= 0:
             raise ValueError(f"{label} must be > 0")
@@ -255,6 +259,19 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
         dataid_mode="both", byte_swap=False,
         header_crc_offset=0, length_field=(2, 2),
         range_mode="custom_range", range_start=0, range_end=-1,
+    ),
+    "p05r": E2EProfile(
+        key="p05r", name="Profile 5 (radar)",
+        preset="CRC16/CCITT", crc_width=16,
+        # Vendor P05 radar variant (BAIC B81VS front/radar buses, 64-byte
+        # frames): CRC16-CCITT-FALSE big-endian in bytes 0..1, rolling
+        # counter in byte 2. The CRC input is payload bytes 3..63, then the
+        # counter byte 2 appended last, then the 16-bit DataID high byte
+        # first (no byte swap, no transmitted length field).
+        dataid_position="append", dataid_byte_order="hi_lo",
+        dataid_mode="both", byte_swap=False,
+        trailer_byte=2,
+        range_mode="custom_range", range_start=3, range_end=-1,
     ),
     "p07": E2EProfile(
         key="p07", name="Profile 7", preset="CRC64/AUTOSAR", crc_width=64,

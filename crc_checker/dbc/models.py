@@ -70,6 +70,12 @@ class MessageProtection:  # pylint: disable=too-many-instance-attributes
         self.unavailable_checksum_signal = self.checksum_signal
         self.checksum_signal = None
 
+    def enable_checksum(self) -> None:
+        """Restore a checksum dropped by comment classification (explicit config)."""
+        if self.checksum_signal is None and self.unavailable_checksum_signal is not None:
+            self.checksum_signal = self.unavailable_checksum_signal
+            self.unavailable_checksum_signal = None
+
 
 class ProtectionMapOps:  # pylint: disable=protected-access
     """Shared ``apply_*`` API for single- and per-channel protection maps.
@@ -224,17 +230,14 @@ class DBCProtectionMap(ProtectionMapOps):
                                      profiles: dict | None = None) -> int:
         """Auto-classify checksum algorithms from DBC comments.
 
-        ``fallback_range`` is the run-wide range (before any profile was
-        applied). A group whose profile came from the *width* rule only has a
-        guessed layout; the DBC comment is more specific and may reclassify the
-        algorithm, in which case the guessed profile's range/byte-swap must be
-        dropped too (otherwise e.g. a SUM comment keeps Profile 5's 0..56 range
-        and byte-swap and every frame fails). Explicit DataID-Remark profiles
-        (``crc_profile``) still win over the comment.
+        ``fallback_range`` is the run-wide range before profiles. A group whose
+        profile came from the *width* rule has a guessed layout; the DBC comment
+        is more specific and may reclassify it, so its range/byte-swap must be
+        dropped (e.g. a SUM comment keeping Profile 5's 0..56 range fails every
+        frame). Explicit DataID-Remark profiles (``crc_profile``) win.
 
-        Comments that describe an external algorithm or a sub-byte checksum
-        cannot be computed; those checksum signals are dropped (the rolling
-        counter stays) instead of being verified with the global default.
+        External-algorithm / sub-byte checksums cannot be computed; they are
+        dropped (rolling counter stays) instead of verified with the default.
         """
         # pylint: disable=import-outside-toplevel,too-many-branches,too-many-locals
         from crc_checker.crc.classify import (
@@ -381,14 +384,16 @@ class DBCProtectionMap(ProtectionMapOps):
         for prot_list in self.messages.values():
             for prot in prot_list:
                 params = None
-                if prot.checksum_signal:
-                    params = by_name.get(prot.checksum_signal.name)
+                sig = prot.checksum_signal or prot.unavailable_checksum_signal
+                if sig:
+                    params = by_name.get(sig.name)
                 if params is None and prot.frame_name:
                     params = by_name.get(prot.frame_name)
                 if params is None:
                     params = by_id.get(prot.frame_id)
                 if params is not None:
                     prot.crc_params = params
+                    prot.enable_checksum()
                     applied += 1
         return applied
 
@@ -573,17 +578,9 @@ class DBCProtectionMap(ProtectionMapOps):
                        default_key: str | None = None) -> int:
         """Apply per-group E2E profile settings (algorithm + range + DataID layout).
 
-        The profile for a group is chosen from, in order:
-
-        1. the group's ``crc_profile`` hint (e.g. "Profile Variant 1A" from the
-           DataID Remark column),
-        2. the checksum signal width when ``select_by_width`` is set
-           (2-byte CRC → Profile 5, 1-byte CRC → Profile 1),
-        3. ``default_key``.
-
-        Groups without a matching profile keep the global config settings.
-        Call this *after* ``apply_crc_range`` so profile ranges win, and before
-        ``apply_crc_overrides`` so explicit per-message presets still win.
+        Chosen from the ``crc_profile`` hint, then checksum width when
+        ``select_by_width`` is set, then ``default_key``. Call after
+        ``apply_crc_range`` and before ``apply_crc_overrides``.
 
         Returns:
             Number of groups that received a profile.
@@ -692,6 +689,7 @@ class DBCProtectionMap(ProtectionMapOps):
                         f"crc.message_profiles: unknown profile '{key}' for "
                         f"{prot.frame_name or prot.frame_id}")
                 _assign_profile(prot, profile)
+                prot.enable_checksum()
                 applied += 1
         return applied
 
@@ -727,8 +725,9 @@ class DBCProtectionMap(ProtectionMapOps):
         for prot_list in self.messages.values():
             for prot in prot_list:
                 spec = None
-                if prot.checksum_signal:
-                    spec = by_name.get(prot.checksum_signal.name)
+                sig = prot.checksum_signal or prot.unavailable_checksum_signal
+                if sig:
+                    spec = by_name.get(sig.name)
                 if spec is None and prot.frame_name:
                     spec = by_name.get(prot.frame_name)
                 if spec is None:
@@ -747,6 +746,9 @@ class DBCProtectionMap(ProtectionMapOps):
                     mode=mode,
                     start_byte=spec.get("start_byte", base.start_byte),
                     end_byte=spec.get("end_byte", base.end_byte),
+                    reverse_range=spec.get("reverse", base.reverse_range),
+                    trailer_byte=spec.get("trailer_byte", base.trailer_byte),
+                    trailer_mask=spec.get("trailer_mask", base.trailer_mask),
                 )
                 applied += 1
         return applied

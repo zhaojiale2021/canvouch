@@ -63,7 +63,7 @@ consumes `verify/` models only.
 - **`crc_checker/crc/`** — lookup-table CRC engine (`engine.py`, CRC8/16/32/64
   and the non-CRC `sum` / `sum_xor` / `xor_seed` types), presets (`presets.py`,
   including the validation registry), E2E profile table (`profiles.py`: `p01` /
-  `p01a` / `p01l` / `p01n` / `p02` / `p04` / `p05` / `p06` / `p07` / `p08` /
+  `p01a` / `p01l` / `p01n` / `p02` / `p04` / `p05` / `p05r` / `p06` / `p07` / `p08` /
   `p11` / `p11n` / `p22`, selected by DataID hint; only P01/P05 are also
   guessed from CRC width), custom-parameter parsing (`custom.py`, shared by
   CLI + config) and DBC-comment classification (`classify.py`: Profile 1A
@@ -124,10 +124,14 @@ consumes `verify/` models only.
   signal/frame aggregation. `serializer.py` emits the JSON/web result, including
   per-channel coverage (frames, protected/matched IDs, unverified IDs and
   warnings); the same coverage table is rendered in HTML and the web result.
-  `ci.py` builds JUnit XML / SARIF and the baseline diff. Reports above `REPORT_FULL_MAX_SECTIONS`
-  (default 30 000, configurable via `output.max_report_sections`) downgrade to a
-  failures-only view and say so in the report; aggregates always count
-  frames/samples, never folded verdicts.
+  `ci.py` builds JUnit XML / SARIF and the baseline diff. Reports are ALWAYS one
+  self-contained HTML file: frame sections are paginated internally
+  (`SPLIT_MAX_SECTIONS` / `output.max_report_sections`, default 1 000 per
+  page; 0 = all on one page), extra pages are gzip+base64 embedded chunks
+  decompressed on demand (`html_js.py`), and a shared message-level index
+  powers cross-page search. Data is never truncated; no sibling `_pN.html`
+  files are written. Aggregates always count frames/samples, never folded
+  verdicts.
 - **`cli/`** — `main.py` owns command wiring and argument parsing; `output.py`
   owns the table/JSON/HTML rendering (aggregated default, `--show-all` raw
   view, split-part notices); `infer.py` / `protect.py` own the no-DBC

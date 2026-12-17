@@ -277,7 +277,7 @@ main sections:
 | | `checksum_pattern(s)` / `rc_pattern(s)` | Regex overrides |
 | `filter` | `frame_ids` / `max_frames` | CAN ID filter; frame cap (`0` = unlimited, default 6000) |
 | `output` | `format` / `file` / `only_failures` | `table`, `html` or `json`, path, failures-only view |
-| | `max_report_sections` | Frame-section cap (default 30 000, 0 = unlimited) |
+| | `max_report_sections` | Frame sections per internal page of the single HTML report (default 1 000; embedded pages render on demand, never truncated; 0 = all on one page) |
 
 The authoritative configuration reference for editors is
 [`config.schema.json`](config.schema.json), which provides completion and

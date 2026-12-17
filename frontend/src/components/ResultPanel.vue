@@ -105,7 +105,7 @@
               <td>{{ row.protected_ids }}</td>
               <td>{{ row.matched_ids }}</td>
               <td>{{ formatCoverageRatio(row) }}</td>
-              <td>
+              <td class="cell-unverified">
                 {{ row.unverified_id_count
                 }}<template v-if="row.unverified_ids.length">
                   : {{ row.unverified_ids.join(', ') }}</template
@@ -123,14 +123,40 @@
     </el-card>
 
     <div class="toolbar">
-      <el-button
-        type="primary"
-        :disabled="!result.report_url"
-        @click="openReport"
-      >
-        下载 HTML 报告
-      </el-button>
-      <span class="muted">报告含逐帧十六进制视图与 CRC/RC 字节高亮。</span>
+      <template v-if="result.report_parts > 1">
+        <el-select
+          v-model="reportPage"
+          class="report-page-select"
+          aria-label="选择报告页"
+        >
+          <el-option
+            v-for="pageNo in result.report_parts"
+            :key="pageNo"
+            :label="`第 ${pageNo} / ${result.report_parts} 页`"
+            :value="pageNo"
+          />
+        </el-select>
+        <el-button type="primary" @click="openReportPage">
+          下载本页 HTML
+        </el-button>
+        <el-button v-if="result.report_zip_url" @click="openReportZip">
+          打包下载全部（{{ result.report_parts }} 页）
+        </el-button>
+        <span class="muted">
+          每页一个独立
+          HTML；逐页下载到同一文件夹后，可用顶部导航翻页和跨页搜索。
+        </span>
+      </template>
+      <template v-else>
+        <el-button
+          type="primary"
+          :disabled="!result.report_url"
+          @click="openReportPage"
+        >
+          下载 HTML 报告
+        </el-button>
+        <span class="muted">报告含逐帧十六进制视图与 CRC/RC 字节高亮。</span>
+      </template>
     </div>
 
     <!-- 有效采样点走共享 defs marker(与 HTML 报告同一颗),整页只定义一次 -->
@@ -254,6 +280,13 @@
     />
 
     <template v-else-if="report.check_fail > 0">
+      <el-alert
+        v-if="!failureTotal"
+        type="warning"
+        :closable="false"
+        class="all-pass"
+        title="结果体积超过上限，失败明细已省略；帧数/通过率等汇总仍然有效，完整逐帧内容请下载 HTML 报告。"
+      />
       <div class="section-head">
         <h3>失败明细</h3>
         <el-input
@@ -265,9 +298,9 @@
           class="search"
         />
         <span class="muted">
-          {{ filteredFailures.length }} 组 / {{ report.failures.length }} 条
-          <template v-if="report.failures_truncated"
-            >(仅列出前 {{ report.failures.length }} 条)</template
+          {{ filteredFailures.length }} 组 / {{ failureTotal }} 条
+          <template v-if="report.failures_truncated && failureTotal"
+            >(仅列出前 {{ failureTotal }} 条)</template
           >
         </span>
       </div>
@@ -332,7 +365,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <p v-if="report.failures.length" class="muted mono">
+      <p v-if="failureTotal" class="muted mono">
         首次失败时间 {{ formatTimestamp(report.failures[0].timestamp) }} s
       </p>
     </template>
@@ -403,9 +436,8 @@
         <template #default="{ row }">{{ formatPercent(row.rate) }}</template>
       </el-table-column>
     </el-table>
-    <p v-if="report.frames_truncated" class="muted">
-      报文较多,仅列出失败最多的前 {{ report.frames.length }} 个;完整内容见 HTML
-      报告。
+    <p v-if="report.frames_truncated && frameTotal" class="muted">
+      报文较多,仅列出失败最多的前 {{ frameTotal }} 个;完整内容见 HTML 报告。
     </p>
   </div>
 </template>
@@ -430,8 +462,13 @@ const props = defineProps({
 const failureSearch = ref('')
 const onlyFailingFrames = ref(false)
 const chartsVisible = ref(false)
+const reportPage = ref(1)
 
 const report = computed(() => props.result?.reports?.[0] || null)
+// 后端会按结果体积上限裁剪明细(failures/frames 可能被整个省略),
+// 模板里不能用 report.failures.length 直接访问,否则整块结果面板渲染失败。
+const failureTotal = computed(() => report.value?.failures?.length ?? 0)
+const frameTotal = computed(() => report.value?.frames?.length ?? 0)
 // 后端按通道统计覆盖率:哪些 ID 受保护、实际匹配多少、哪些帧未校验
 const coverage = computed(() => report.value?.coverage || null)
 
@@ -452,7 +489,7 @@ function coverageWarning(warning) {
   }
   return ''
 }
-// HTML 报告的降级/截断提示(超帧段上限时后端自动只写失败帧,并在报告顶部写明)
+// HTML 报告的提示(如帧上限导致的未校验范围)
 const reportNote = computed(() => props.result?.report_note || '')
 const setup = computed(() => props.result?.setup || { dbc_names: [] })
 
@@ -522,13 +559,25 @@ function rateClass(rate, total = 1) {
   return rate >= 1 ? 'pass' : 'fail'
 }
 
-async function openReport() {
-  if (!props.result.report_url) return
+async function downloadUrl(url) {
+  if (!url) return
   try {
-    await downloadReport(props.result.report_url)
+    await downloadReport(url)
   } catch (err) {
     ElMessage.error(err.message)
   }
+}
+
+function openReportPage() {
+  const urls = props.result.report_page_urls
+  const url =
+    (Array.isArray(urls) && urls[reportPage.value - 1]) ||
+    props.result.report_url
+  downloadUrl(url)
+}
+
+function openReportZip() {
+  downloadUrl(props.result.report_zip_url)
 }
 </script>
 
@@ -541,15 +590,37 @@ async function openReport() {
 }
 .coverage-table {
   width: 100%;
+  min-width: 900px;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 13px;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 .coverage-table th,
 .coverage-table td {
   text-align: left;
-  padding: 5px 8px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--el-border-color-lighter);
+  white-space: nowrap;
+  vertical-align: top;
+}
+.coverage-table th {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.coverage-table td.cell-unverified {
+  white-space: normal;
   overflow-wrap: anywhere;
+  min-width: 360px;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  line-height: 1.65;
+  font-family:
+    ui-monospace, SFMono-Regular, Consolas, 'Courier New', 'Microsoft YaHei',
+    monospace;
 }
 .coverage-warnings {
   margin-top: 10px;
@@ -595,8 +666,12 @@ async function openReport() {
 .toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 12px;
+}
+.report-page-select {
+  width: 140px;
 }
 .setup {
   margin-bottom: 16px;

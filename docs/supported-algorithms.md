@@ -15,6 +15,8 @@ data. `canvouch presets` prints the same status.
 | `SUM8/XOR-FF` | Sum-of-bytes-then-XOR checksums over captured traces, including multi-segment CAN FD frames. |
 | `XOR8/SEED` | Byte-wise XOR with a seed constant over captured radar sensor frames. |
 | `SUM8` | Plain additive sum over captured traces. Wider (16-bit) checksum fields in the same family have not been verified. |
+| `CRC8/H2F` | Captured WCBS_ESP_3 / WCBS_ESP_4 frames (ascending 0..4 and reversed 7..3 ranges). |
+| `XOR8/NIBBLE` | Byte XOR folded to one nibble; captured EPS_SAS (0x180) frames including the counter nibble. |
 
 ## E2E profile coverage
 
@@ -62,7 +64,6 @@ Apache-2.0, Copyright DoHun Han).
 | Preset | Notes |
 |--------|-------|
 | `CRC8/AUTOSAR` | Known-answer vectors only. |
-| `CRC8/H2F` | Known-answer vectors only. |
 | `CRC16/ARC` | Known-answer vectors only. |
 | `CRC16/MODBUS` | Known-answer vectors only. |
 | `CRC32/AUTOSAR` | Known-answer vectors only. |

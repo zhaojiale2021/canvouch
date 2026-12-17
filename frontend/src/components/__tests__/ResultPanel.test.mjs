@@ -243,6 +243,21 @@ describe('ResultPanel', () => {
     wrapper.unmount()
   })
 
+  it('明细被后端体积上限省略时仍渲染汇总,而不是整块空白', () => {
+    // 141k 帧的 trace 会让 job result 超过 8MB,后端保留汇总、丢掉 failures/frames。
+    // 模板曾直接访问 report.failures.length,导致整个结果面板渲染异常。
+    const wrapper = mountPanel(
+      makeResult({ report: { failures: undefined, frames: undefined } }),
+    )
+    expect(cardValue(wrapper, '帧数')).toBe('100')
+    expect(cardValue(wrapper, '失败')).toBe('2')
+    expect(wrapper.text()).toContain(
+      '结果体积超过上限，失败明细已省略；帧数/通过率等汇总仍然有效',
+    )
+    expect(groupCounter(wrapper)).toBe('0 组 / 0 条')
+    wrapper.unmount()
+  })
+
   it('check_total 为 0 时显示专项提示且没有失败明细', () => {
     const wrapper = mountPanel(
       makeResult({
@@ -298,6 +313,29 @@ describe('ResultPanel', () => {
     const wrapper = mountPanel(makeResult({ setup: { max_frames: 0 } }))
     expect(wrapper.text()).toContain('不限帧数')
     expect(wrapper.text()).not.toContain('0 帧上限')
+    wrapper.unmount()
+  })
+
+  it('多页报告可逐页下载,同时保留打包下载', () => {
+    const result = makeResult()
+    result.report_parts = 3
+    result.report_zip_url = '/api/runs/demo/report.zip'
+    result.report_page_urls = [
+      '/api/runs/demo/report.html',
+      '/api/runs/demo/demo_p2.html',
+      '/api/runs/demo/demo_p3.html',
+    ]
+    const wrapper = mountPanel(result)
+    expect(wrapper.text()).toContain('下载本页 HTML')
+    expect(wrapper.text()).toContain('打包下载全部（3 页）')
+    expect(wrapper.text()).toContain('跨页搜索')
+    wrapper.unmount()
+  })
+
+  it('单页报告下载按钮保持原有文案', () => {
+    const wrapper = mountPanel(makeResult())
+    expect(wrapper.text()).toContain('下载 HTML 报告')
+    expect(wrapper.text()).not.toContain('下载本页 HTML')
     wrapper.unmount()
   })
 

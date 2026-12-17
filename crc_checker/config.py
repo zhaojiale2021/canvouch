@@ -117,7 +117,7 @@ class RunConfig:
     output_format: str = "table"                # table | html | json
     output_file: str = ""                       # Output path
     only_failures: bool = False                 # Show failures only
-    max_report_sections: int | None = None      # Per-report section cap (0 = unlimited)
+    max_report_sections: int | None = None      # Sections per internal page (0 = all on one page)
     rc_max_valid: int | None = None             # Max valid RC value (None = auto from bit length)
     rc_max_gap: int | None = 1                  # Missing frames tolerated per step (None = off)
     rc_max_delta: int | None = None             # Explicit jump limit; overrides rc_max_gap
@@ -528,7 +528,7 @@ _SECTION_KEYS = {
     "rc": {"max_valid", "max_gap", "max_delta", "resync_after_s",
            "cycle_gap_factor", "skip_when"},
 }
-_CHECKSUM_TYPES = {"crc", "sum", "sum_xor", "xor_seed"}
+_CHECKSUM_TYPES = {"crc", "sum", "sum_xor", "xor_seed", "xor_nibble"}
 
 
 def _warn_unknown_keys(mapping: dict, known: set[str], prefix: str,
@@ -721,7 +721,10 @@ def load_config(config_path: str) -> RunConfig:
             cfg.crc_message_profiles[key] = resolved
         for key, override in cfg.crc_range_overrides.items():
             _optional_type(override, dict, f"crc.range_overrides[{key!r}]")
-            unknown = set(override) - {"mode", "start_byte", "end_byte"}
+            unknown = set(override) - {
+                "mode", "start_byte", "end_byte", "reverse",
+                "trailer_byte", "trailer_mask",
+            }
             if unknown:
                 raise ValueError(
                     f"crc.range_overrides[{key!r}]: unknown field(s) "
@@ -733,11 +736,23 @@ def load_config(config_path: str) -> RunConfig:
                     raise ValueError(
                         f"crc.range_overrides[{key!r}].mode must be one of: "
                         f"{', '.join(sorted(VALID_RANGE_MODES))}")
-            for field_name, minimum in (("start_byte", 0), ("end_byte", -1)):
+            for field_name, minimum in (
+                    ("start_byte", 0), ("end_byte", -1), ("trailer_byte", -1)):
                 if field_name in override:
                     _require_int(override[field_name],
                                  f"crc.range_overrides[{key!r}].{field_name}",
                                  minimum=minimum)
+            if "trailer_mask" in override:
+                mask = _require_int(
+                    override["trailer_mask"],
+                    f"crc.range_overrides[{key!r}].trailer_mask", minimum=0)
+                if mask > 0xFF:
+                    raise ValueError(
+                        f"crc.range_overrides[{key!r}].trailer_mask must be "
+                        "<= 255")
+            if "reverse" in override:
+                _optional_type(override["reverse"], bool,
+                               f"crc.range_overrides[{key!r}].reverse")
             if ("start_byte" in override and "end_byte" in override
                     and 0 <= override["end_byte"] <= override["start_byte"]):
                 raise ValueError(

@@ -312,14 +312,14 @@ class TestAggregatedTable:
         assert "No failed verdicts." in result.output
 
 
-class TestReportSplitNotice:
-    """Every written report part must be announced by the CLI."""
+class TestReportSingleFile:
+    """Large reports stay one file with internal pagination (no sibling parts)."""
 
     # A single test method: the class groups the behaviour for the runner.
     # pylint: disable=too-few-public-methods
 
-    def test_split_parts_are_printed(self, tmp_path, monkeypatch):
-        """Every ``_pN.html`` part is announced and exists."""
+    def test_multi_page_report_is_single_file(self, tmp_path, monkeypatch):
+        """Every frame lives inside one HTML; no ``_pN.html`` files are written."""
         monkeypatch.setattr(
             "crc_checker.report.html.SPLIT_MAX_SECTIONS", 1)
         report = tmp_path / "report.html"
@@ -331,6 +331,9 @@ class TestReportSplitNotice:
         result = _run("run", "-c", config)
         assert result.exit_code == 0, result.output
         assert f"HTML: {report}" in result.output
-        assert "HTML part:" in result.output
-        assert "report_p2.html" in result.output
-        assert (tmp_path / "report_p2.html").is_file()
+        assert "HTML part:" not in result.output
+        assert not (tmp_path / "report_p2.html").exists()
+        text = report.read_text(encoding="utf-8")
+        assert 'id="reportPageNav"' in text
+        assert "window.REPORT_PAGES" in text
+        assert "showReportPage" in text

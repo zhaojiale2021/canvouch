@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import gzip
+import json
 from collections import defaultdict
 from datetime import datetime
 from html import escape
-from pathlib import Path
 
 from crc_checker.bit_utils import _canmatrix_to_physical_msb
 from crc_checker.report.trends import (
-    RC_X0,
-    RC_X1,
-    RC_Y0,
-    RC_Y1,
     _build_rc_charts,
     _channel_number,
     format_rate,
@@ -20,225 +18,9 @@ from crc_checker.report.trends import (
 )
 from crc_checker.verify.models import VerifyReport, VerifyVerdict
 
-CSS = """
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-         margin: 20px; background: #1a1a2e; color: #e0e0e0; }
-  .container { max-width: 1600px; margin: 0 auto; }
-  h1 { color: #e0e0e0; margin-bottom: 16px; font-size: 22px; }
-  .info-bar { background: #16213e; border-radius: 8px; padding: 10px 20px;
-              margin-bottom: 16px; font-size: 12px; color: #8899aa; }
-  .summary-cards { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
-  .coverage { background: #16213e; border-radius: 8px; padding: 14px 18px;
-              margin-bottom: 20px; }
-  .coverage h2 { font-size: 15px; margin: 0 0 10px; }
-  .coverage table { border-collapse: collapse; width: 100%; font-size: 12px; }
-  .coverage th, .coverage td { text-align: left; padding: 5px 8px;
-                               border-bottom: 1px solid rgba(255,255,255,0.08);
-                               overflow-wrap: anywhere; }
-  .coverage-warnings { margin-top: 10px; color: #f1c40f; font-size: 12px;
-                       display: flex; flex-direction: column; gap: 4px; }
-  .card { background: #16213e; border-radius: 8px; padding: 12px 20px;
-          min-width: 130px; text-align: center; }
-  .card .label { font-size: 11px; color: #8899aa; text-transform: uppercase;
-                 letter-spacing: 0.5px; }
-  .card .value { font-size: 26px; font-weight: bold; margin-top: 2px; }
-  .card.fail .value { color: #e74c3c; }
-  .card.pass .value { color: #2ecc71; }
-  .verdict-banner { display: flex; align-items: baseline; gap: 14px;
-                    padding: 10px 16px; border-radius: 8px; margin-bottom: 16px;
-                    font-weight: bold; letter-spacing: .04em; }
-  .verdict-banner.pass { background: rgba(46,204,113,0.14); color: #2ecc71;
-                         border-left: 4px solid #2ecc71; }
-  .verdict-banner.fail { background: rgba(231,76,60,0.16); color: #e74c3c;
-                         border-left: 4px solid #e74c3c; }
-  .verdict-banner.empty { background: rgba(250,178,25,0.16); color: #fab219;
-                          border-left: 4px solid #fab219; }
-  .verdict-banner .detail { font-weight: normal; letter-spacing: 0;
-                            color: #b8c4d0; font-size: 13px; }
+from crc_checker.report.html_css import CSS
+from crc_checker.report.html_js import report_script
 
-  .frame-section { background: #16213e; border-radius: 8px; margin-bottom: 12px;
-                   overflow: hidden; }
-  .frame-header { display: flex; align-items: center; padding: 10px 16px;
-                  background: #0f3460; cursor: pointer; user-select: none;
-                  gap: 16px; }
-  .frame-header .id { font-weight: bold; font-size: 15px; font-family: 'SF Mono',
-                      'Consolas', monospace; min-width: 80px; }
-  .frame-header .name { font-weight: bold; font-size: 15px; color: #e0e0e0;
-                     font-family: 'SF Mono', 'Consolas', monospace; margin-left: 2px; }
-  .frame-header .ts { color: #8899aa; font-size: 12px; font-family: 'SF Mono',
-                      'Consolas', monospace; }
-  .frame-header .stats { margin-left: auto; font-size: 12px; display: flex; gap: 8px; }
-  .frame-header .stats .ok { color: #2ecc71; }
-  .frame-header .stats .err { color: #e74c3c; }
-  .frame-header .arrow { transition: transform .2s; font-size: 12px; color: #8899aa; }
-  .frame-section.collapsed .frame-body { display: none; }
-  .frame-section.collapsed .arrow { transform: rotate(-90deg); }
-  .frame-body { padding: 12px 16px; }
-
-  .channel-tag { display: inline-block; padding: 1px 8px; border-radius: 3px;
-                 font-size: 11px; font-weight: bold; font-family: 'SF Mono', 'Consolas', monospace; }
-  .channel-0 { background: #1a3a5c; color: #4a8ac9; }
-  .channel-1 { background: #1a4a3a; color: #4ac98a; }
-  .channel-2 { background: #4a3a1a; color: #c99a4a; }
-  .channel-3 { background: #3a1a4a; color: #9a4ac9; }
-  .dbc-tag { display: inline-block; padding: 1px 6px; border-radius: 3px;
-             font-size: 10px; color: #667788; background: #1a1a2e;
-             font-family: 'SF Mono', 'Consolas', monospace;
-             max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .algo-tag { display: inline-block; padding: 1px 6px; border-radius: 3px;
-              font-size: 10px; color: #9a8ad8; background: #241a3a;
-              font-family: 'SF Mono', 'Consolas', monospace; }
-
-  .hex-grid { display: flex; flex-direction: column; gap: 2px;
-              font-family: 'SF Mono', 'Consolas', 'Courier New', monospace;
-              overflow-x: auto; }
-  .hex-row { display: flex; align-items: center; gap: 4px; font-size: 13px; }
-  .hex-offset { color: #556677; min-width: 45px; text-align: right;
-                font-size: 11px; }
-  .hex-bytes { display: flex; gap: 2px; }
-  .hex-byte { display: inline-block; width: 28px; text-align: center;
-              padding: 2px 4px; border-radius: 3px; border: 1px solid transparent;
-              position: relative; cursor: default; }
-  .hex-byte.crc-pass { border-color: #2ecc71; background: rgba(46,204,113,0.12); }
-  .hex-byte.crc-fail { border-color: #e74c3c; background: rgba(231,76,60,0.18);
-                       color: #e74c3c; font-weight: bold; }
-  .hex-byte.rc-pass { border-bottom: 2px solid #2ecc71; }
-  .hex-byte.rc-fail { border-bottom: 2px solid #e74c3c; background: rgba(231,76,60,0.12); }
-  .hex-byte.has-crc.rc-pass { border: 1px solid #2ecc71; background: rgba(46,204,113,0.15); }
-  .hex-byte.has-crc.rc-fail { border: 1px solid #e74c3c; background: rgba(231,76,60,0.2); }
-  .hex-byte .tooltip { visibility: hidden; position: absolute; bottom: 110%;
-                       left: 50%; transform: translateX(-50%); background: #333;
-                       color: #fff; font-size: 11px; padding: 3px 8px;
-                       border-radius: 4px; white-space: nowrap; z-index: 10; }
-  .hex-byte:hover .tooltip { visibility: visible; }
-  .hex-legend { display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
-                margin: 6px 0 14px; color: #8899aa; font-size: 11px; }
-  .hex-legend .hex-byte { width: auto; padding: 0 5px; }
-  .hex-legend-title { color: #e0e0e0; }
-
-  .segment-label { color: #556677; font-size: 10px; min-width: 85px;
-                   text-align: right; margin-right: 4px; }
-  .segment-label .did { color: #ffd700; font-weight: bold;
-                        background: rgba(255, 215, 0, 0.16);
-                        padding: 1px 5px; border-radius: 3px;
-                        cursor: default; position: relative;
-                        border: 1px solid rgba(255, 215, 0, 0.4); }
-  .segment-label .did .tooltip { visibility: hidden; position: absolute;
-                                 bottom: 110%; left: 50%;
-                                 transform: translateX(-50%);
-                                 background: #333; color: #fff; font-size: 11px;
-                                 padding: 3px 8px; border-radius: 4px;
-                                 white-space: nowrap; z-index: 10; }
-  .segment-label .did:hover .tooltip { visibility: visible; }
-
-  .verdict-table { margin-top: 12px; border-top: 1px solid #1a1a2e; padding-top: 8px;
-                   overflow-x: auto; }
-  .verdict-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  .verdict-table th { color: #8899aa; text-align: left; padding: 4px 8px;
-                      font-weight: normal; border-bottom: 1px solid #1a1a2e; }
-  .verdict-table td { padding: 3px 8px; font-family: 'SF Mono', 'Consolas', monospace; }
-  .verdict-table .pass td { color: #2ecc71; }
-  .verdict-table .fail td { color: #e74c3c; }
-
-  .filter-bar { margin-bottom: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .filter-bar button { padding: 6px 14px; border: 1px solid #0f3460;
-                       background: #16213e; color: #e0e0e0; border-radius: 4px;
-                       cursor: pointer; font-size: 12px; }
-  .filter-bar button.active { background: #0f3460; border-color: #e94560; }
-  .filter-bar button:hover { background: #0f3460; }
-  .filter-bar input { padding: 6px 12px; border: 1px solid #0f3460;
-                      background: #16213e; color: #e0e0e0; border-radius: 4px;
-                      font-size: 12px; width: 240px; outline: none; }
-  .filter-bar input:focus { border-color: #e94560; }
-  .filter-bar input::placeholder { color: #556677; }
-  .filter-bar .sep { color: #334455; margin: 0 4px; font-size: 12px; }
-
-  /* RC trend charts */
-  .rc-charts { margin-bottom: 20px; }
-  .rc-charts-head { display: flex; align-items: center; gap: 14px;
-                    margin-bottom: 10px; }
-  .rc-charts h2 { font-size: 15px; margin: 0; }
-  .rc-toggle { margin-left: auto; padding: 6px 14px; border: 1px solid #0f3460;
-               background: #16213e; color: #e0e0e0; border-radius: 4px;
-               cursor: pointer; font-size: 12px; }
-  .rc-toggle:hover { background: #0f3460; }
-  .rc-toggle:focus-visible { outline: 2px solid #3987e5; outline-offset: 1px; }
-  .rc-chart-card { background: #16213e; border-radius: 8px; margin-bottom: 10px;
-                   overflow: hidden; }
-  .rc-chart-header { display: flex; align-items: center; padding: 8px 16px;
-                     background: #0f3460; cursor: pointer; user-select: none; gap: 12px; }
-  .rc-chart-header .id { font-weight: bold; font-size: 14px; font-family: 'SF Mono',
-                         'Consolas', monospace; min-width: 70px; }
-  .rc-chart-header .name { font-weight: bold; font-size: 14px; color: #e0e0e0;
-                           font-family: 'SF Mono', 'Consolas', monospace; }
-  .rc-chart-header .frame-name { font-size: 12px; color: #8899aa;
-                                 font-family: 'SF Mono', 'Consolas', monospace; }
-  .rc-chart-header .stats { margin-left: auto; font-size: 12px; color: #8899aa; }
-  .rc-chart-header .stats .err { color: #e74c3c; font-weight: bold; }
-  .rc-chart-header .stats .ok { color: #2ecc71; }
-  .rc-chart-header .arrow { transition: transform .2s; font-size: 12px; color: #8899aa; }
-  .rc-chart-card.collapsed .rc-chart-body { display: none; }
-  .rc-chart-card.collapsed .arrow { transform: rotate(-90deg); }
-  .rc-chart-body { position: relative; padding: 10px 12px 4px; }
-  .rc-svg { width: 100%; height: auto; display: block; }
-  .rc-line { fill: none; stroke: #3987e5; stroke-width: 2;
-             stroke-linejoin: round; stroke-linecap: round; }
-  .rc-grid { stroke: #22355c; stroke-width: 1; }
-  .rc-axis { stroke: #2c3e63; stroke-width: 1; }
-  .rc-tick { fill: #8899aa; font-size: 10px; font-family: 'SF Mono', 'Consolas', monospace;
-             font-variant-numeric: tabular-nums; }
-  .rc-threshold { stroke: #fab219; stroke-width: 1; }
-  .rc-thr-label { fill: #8899aa; font-size: 9px;
-                  font-family: 'SF Mono', 'Consolas', monospace; }
-  .rc-err-dot { fill: #e74c3c; stroke: #16213e; stroke-width: 2; cursor: default; }
-  .rc-crosshair { stroke: #8899aa; stroke-width: 1; visibility: hidden; }
-  .rc-readout { position: absolute; top: 16px; right: 20px; visibility: hidden;
-                font-size: 11px; color: #e0e0e0; background: rgba(15, 52, 96, 0.9);
-                padding: 3px 8px; border-radius: 4px; white-space: nowrap;
-                max-width: 80%; overflow: hidden; text-overflow: ellipsis;
-                font-family: 'SF Mono', 'Consolas', monospace; pointer-events: none; }
-  .rc-chart-note { font-size: 10px; color: #667788; padding: 2px 4px 6px;
-                   font-family: 'SF Mono', 'Consolas', monospace; }
-
-  /* Split pages */
-  .report-note { background: #4a3a1a; border-left: 4px solid #fab219; color: #f0c674;
-                 border-radius: 6px; padding: 10px 16px; margin-bottom: 16px; font-size: 13px; }
-  .page-nav { background: #16213e; border-radius: 8px; padding: 10px 16px;
-              margin-bottom: 20px; font-size: 13px; color: #8899aa; }
-  .page-nav a { color: #3987e5; text-decoration: none; margin: 0 2px; }
-  .page-nav a:hover { text-decoration: underline; }
-  .page-nav .cur { color: #e0e0e0; font-weight: bold; margin: 0 2px; }
-  .split-notice { margin-left: 14px; color: #fab219; font-size: 12px; }
-
-  /* Screen-reader-only label for the search box (placeholder is not a label). */
-  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0;
-             margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
-             white-space: nowrap; border: 0; }
-  .filter-bar button:focus-visible, .filter-bar input:focus-visible,
-  .frame-header:focus-visible, .rc-chart-header:focus-visible {
-    outline: 2px solid #3987e5; outline-offset: 1px;
-  }
-
-  /* The report is also a share/print artifact: dark-only wastes ink and
-     hides the byte-highlight borders. */
-  @media print {
-    body { background: #fff; color: #111; margin: 8mm; }
-    .container { max-width: none; }
-    .info-bar, .card, .frame-section, .rc-chart-card, .page-nav {
-      background: #fff; color: #111; border: 1px solid #ccc;
-    }
-    .frame-header, .rc-chart-header { background: #eee; color: #111; }
-    .filter-bar, .rc-readout, .rc-crosshair { display: none !important; }
-    .rc-charts-body { display: block !important; }
-    .rc-toggle { display: none !important; }
-    .frame-section.collapsed .frame-body,
-    .rc-chart-card.collapsed .rc-chart-body { display: block; }
-    .frame-section { break-inside: avoid; }
-    .hex-byte.crc-pass { border-color: #1b7f3b; }
-    .hex-byte.crc-fail { border-color: #b3261e; }
-  }
-"""
 
 
 def _bit_to_byte_pos(start_bit: int, bit_index: int, byte_order: str) -> tuple[int, int]:
@@ -260,11 +42,17 @@ def _bit_to_byte_pos(start_bit: int, bit_index: int, byte_order: str) -> tuple[i
     return phys_bit // 8, phys_bit % 8
 
 
-# pylint: disable=too-many-locals,too-many-branches,too-many-statements
+# pylint: disable=too-many-locals,too-many-branches,too-many-statements,too-many-arguments,too-many-positional-arguments
 def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
                       frame_name: str = "", channel: int = 0,
-                      dbc_source: str = "") -> str:
-    """Build HTML for one frame: hex dump with highlights + verdict table."""
+                      dbc_source: str = "", lazy_body: bool = False) -> str:
+    """Build HTML for one frame: hex dump with highlights + verdict table.
+
+    ``lazy_body`` moves the body into an inert ``<script type="text/plain">``
+    source and renders it only when the header is expanded. Large reports use
+    this to keep the initial DOM small (the DOM, not the file size, is what
+    made a 10 000-section report use gigabytes of browser memory).
+    """
     if not verdicts:
         return ""
     channel = _channel_number(channel)
@@ -431,13 +219,41 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
     else:
         dbc_tag = ""
 
-    collapsed = ""
+    collapsed = " collapsed" if lazy_body else ""
+    aria_expanded = "false" if lazy_body else "true"
+    has_fail = any(not v.is_pass for v in verdicts)
+    signal_names = escape(" ".join(sorted(
+        {v.signal_name for v in verdicts if v.signal_name})))
+    search_text = escape(" ".join(
+        part for part in (
+            f"0x{frame_id:03X}", frame_name, dbc_source,
+            " ".join(sorted({v.signal_name for v in verdicts if v.signal_name})),
+        ) if part).lower())
     name_html = (f'<span class="name">({escape(frame_name)})</span>'
                  if frame_name else "")
+    body_html = (
+        f'<div class="hex-grid">{"".join(hex_rows)}</div>'
+        f'<div class="verdict-table"><table>'
+        f'<tr><th scope="col">信号</th><th scope="col">类型</th>'
+        f'<th scope="col">期望</th><th scope="col">实际</th>'
+        f'<th scope="col">结论</th><th scope="col">说明</th></tr>'
+        f'{verdict_rows}</table></div>'
+    )
+    if lazy_body:
+        body_html = (
+            '<div class="frame-body"></div>'
+            f'<script type="text/plain" class="frame-body-src">'
+            f'{body_html}</script>'
+        )
+    else:
+        body_html = f'<div class="frame-body">{body_html}</div>'
 
     return f"""
-    <div class="frame-section{collapsed}" data-channel="{channel}">
-      <div class="frame-header" role="button" tabindex="0" aria-expanded="true"
+    <div class="frame-section{collapsed}" data-channel="{channel}"
+         data-fail="{'1' if has_fail else '0'}"
+         data-signals="{signal_names}" data-search="{search_text}">
+      <div class="frame-header" role="button" tabindex="0"
+           aria-expanded="{aria_expanded}"
            onclick="toggleFrame(this)" onkeydown="activateOnKey(event)">
         <span class="arrow">&#9660;</span>
         {ch_tag}
@@ -448,55 +264,58 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
         <span class="ts">@{ts:.6f}s</span>
         <span class="stats">{stats_html}</span>
       </div>
-      <div class="frame-body">
-        <div class="hex-grid">{''.join(hex_rows)}</div>
-        <div class="verdict-table">
-          <table>
-            <tr><th scope="col">信号</th><th scope="col">类型</th><th scope="col">期望</th><th scope="col">实际</th><th scope="col">结论</th><th scope="col">说明</th></tr>
-            {verdict_rows}
-          </table>
-        </div>
-      </div>
+      {body_html}
     </div>"""
 
 
-# Frame-section cap per single file — beyond it the report splits into
-# several complete pages (report.html + report_p2.html…), each with at most
-# SPLIT_MAX_SECTIONS sections so a browser can load it; pages cross-link.
-SPLIT_MAX_SECTIONS = 20000
+# Frame sections per internal report page. The whole report is still ONE
+# self-contained HTML file: pages beyond the first are gzip+base64 chunks
+# mounted client-side on demand, so only the current page is in the DOM.
+# 0 = every section on one page. Also config.output.max_report_sections.
+SPLIT_MAX_SECTIONS = 1000
 
-# Frame-section cap for one report (all split parts combined) — a per-frame
-# hex dump is ~1KB/section, so an unlimited big trace (hundreds of thousands
-# of frames) would write a report of several hundred MB: beyond the limit the
-# report first downgrades to failures-only, then truncates, saying so at the
-# top. 0 = unlimited (also see config.output.max_report_sections).
-REPORT_FULL_MAX_SECTIONS = 30000
+# Backwards-compatible name for the old "report cap" constant: it now serves
+# as the default page size, never a data-dropping cap.
+REPORT_FULL_MAX_SECTIONS = SPLIT_MAX_SECTIONS
 
-def _split_part_path(file_path: str, page_no: int) -> str:
-    """report.html → report_p2.html (same directory; pages cross-link)."""
-    path = Path(file_path)
-    return str(path.with_name(f"{path.stem}_p{page_no}{path.suffix}"))
+# Above this many frame sections the body HTML goes into an inert text
+# container and is mounted only when expanded. A page with every hex cell /
+# verdict row in the live DOM is ~530k nodes per 10k sections and can make a
+# browser tab use gigabytes; lazy bodies keep the initial DOM to the headers.
+LAZY_SECTION_THRESHOLD = 200
+
+def _json_for_script(value) -> str:
+    """Serialize data embedded in a <script> tag without breaking markup."""
+    return (json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("&", "\\u0026"))
 
 
-def _split_nav(page_no: int, total: int, file_path: str) -> str:
-    """Split-page nav bar (first page: notice + next; others: prev/next)."""
-    path = Path(file_path)
-    stem = path.stem
-
-    def part_name(n: int) -> str:
-        # Part files keep the configured suffix (``report.htm`` → ``report_p2.htm``);
-        # linking to ``.html`` regardless produced dead prev/next links.
-        return path.name if n == 1 else f"{stem}_p{n}{path.suffix}"
-
-    links = [f"第 {page_no}/{total} 页"]
-    if page_no > 1:
-        links.append(f'<a class="page-link" href="{escape(part_name(page_no - 1))}">上一页</a>')
-    if page_no < total:
-        links.append(f'<a class="page-link" href="{escape(part_name(page_no + 1))}">下一页</a>')
-    notice = ('<span class="split-notice">报告帧数超过单文件上限,'
-              '已按帧段拆分 — 使用顶部链接在分页间跳转</span>'
-              if page_no == 1 else "")
-    return f'<div class="page-nav">{" · ".join(links)}{notice}</div>'
+def _page_nav(total: int, total_sections: int = 0, page_size: int = 0) -> str:
+    """Internal pagination nav bar (first/prev/next/last + page jump)."""
+    detail = (f",共 {total_sections} 段,每页 {page_size} 段"
+              if total_sections else "")
+    nav = (
+        '<div class="page-nav" id="reportPageNav" data-page="1">'
+        '<span class="cur">第 <span id="pageCurrent">1</span>/'
+        f'<span id="pageTotal">{total}</span> 页</span>'
+        ' · <button type="button" class="page-link" id="pageFirst" '
+        'onclick="showReportPage(1)">首页</button>'
+        ' · <button type="button" class="page-link" id="pagePrev" '
+        'onclick="showReportPage(reportState.page - 1)">上一页</button>'
+        ' · <button type="button" class="page-link" id="pageNext" '
+        'onclick="showReportPage(reportState.page + 1)">下一页</button>'
+        ' · <button type="button" class="page-link" id="pageLast" '
+        f'onclick="showReportPage({total})">末页</button>'
+        ' · <label class="page-jump">跳转 '
+        f'<input id="pageJump" type="number" min="1" max="{total}" value="1" '
+        "onkeydown=\"if(event.key==='Enter')jumpReportPage()\"> "
+        '<button type="button" onclick="jumpReportPage()">跳转</button></label>'
+        f'<span class="split-notice">报告共 {total} 页{detail} — '
+        '全部内嵌在这一个 HTML 文件中,翻页只渲染当前页;搜索可跨页</span>'
+        '</div>')
+    return nav
 
 
 # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
@@ -520,7 +339,8 @@ def _coverage_html(report: VerifyReport) -> str:
             f"<td>{report.channel_frames[channel]}</td>"
             f"<td>{report.channel_verified_frames.get(channel, 0)}</td>"
             f"<td>{protected}</td><td>{matched}</td><td>{ratio}</td>"
-            f"<td>{len(unverified)}{(': ' + escape(ids)) if ids else ''}</td>"
+            f'<td class="col-unverified">{len(unverified)}'
+            f"{(': ' + escape(ids)) if ids else ''}</td>"
             "</tr>")
     warnings = []
     for warning in report.coverage_warnings:
@@ -544,20 +364,30 @@ def _coverage_html(report: VerifyReport) -> str:
     return f"""
 <div class="coverage">
   <h2>通道覆盖率</h2>
+  <div class="coverage-table-wrap">
   <table>
     <thead><tr><th>通道</th><th>DBC</th><th>帧数</th><th>已校验帧</th>
       <th>受保护 ID</th><th>匹配 ID</th><th>匹配率</th><th>未校验 ID</th></tr></thead>
     <tbody>{''.join(rows)}</tbody>
   </table>
+  </div>
   {warning_html}
 </div>"""
 
 
 def _page_html(report: VerifyReport, sections: list[str], stats: dict,
                channels: set[int], dbc_display: str, charts_html: str,
-               ch_buttons: str, nav: str, note: str = "") -> str:
-    """One report page: shared chrome (summary/filter/JS) + its slice of frames."""
+               ch_buttons: str, nav: str, note: str = "",
+               page_meta: dict | None = None,
+               search_index: list | None = None,
+               embedded_pages: list[str] | None = None) -> str:
+    """Build the single-file report shell with embedded page chunks."""
     note_html = (f'<div class="report-note">{escape(note)}</div>' if note else "")
+    meta_json = _json_for_script(page_meta or {"page": 1, "total": 1})
+    index_json = _json_for_script(search_index or [])
+    pages_json = (_json_for_script(embedded_pages)
+                  if embedded_pages is not None else "null")
+    loading_style = "" if embedded_pages is not None else ' style="display:none"'
     coverage_html = _coverage_html(report)
     if stats['check_fail']:
         banner_class, banner_label = "fail", "检测到失败"
@@ -622,12 +452,14 @@ def _page_html(report: VerifyReport, sections: list[str], stats: dict,
   {ch_buttons}
   <span class="sep">|</span>
   <label class="sr-only" for="searchInput">搜索 ID / 信号 / 报文名</label>
-  <input id="searchInput" type="search" placeholder="搜索 ID / 信号 / 报文名"
-         aria-label="搜索 ID / 信号 / 报文名" oninput="searchFrames()">
+  <input id="searchInput" type="search"
+         placeholder="搜索 ID / 信号 / 报文名（跨页）"
+         aria-label="搜索 ID / 信号 / 报文名（跨页）" oninput="searchFrames()">
   <span class="sep">|</span>
   <button onclick="expandAll()">展开全部</button>
   <button onclick="collapseAll()">折叠全部</button>
 </div>
+<div id="searchSummary" class="search-summary" style="display:none"></div>
 
 <div class="hex-legend" aria-label="十六进制高亮图例">
   <span class="hex-legend-title">十六进制高亮：</span>
@@ -637,151 +469,18 @@ def _page_html(report: VerifyReport, sections: list[str], stats: dict,
   <span class="hex-byte rc-fail" title="示例：Rolling Counter 异常的字节">示例</span> RC 异常
 </div>
 
-{''.join(sections)}
+<div id="frameLoading" class="frame-loading"{loading_style}>正在加载第 1 页…</div>
+<div id="framesStart"></div>
+<div id="frameContainer">{''.join(sections)}</div>
 
 </div>
 <script>
-function showAll() {{
-  document.querySelectorAll('.frame-section').forEach(el => el.style.display = '');
-  updateBtns('all');
-}}
-function showErrors() {{
-  document.querySelectorAll('.frame-section').forEach(el => {{
-    el.style.display = el.querySelector('.fail') ? '' : 'none';
-  }});
-  updateBtns('errors');
-}}
-function showChannel(ch) {{
-  document.querySelectorAll('.frame-section').forEach(el => {{
-    el.style.display = el.dataset.channel == ch ? '' : 'none';
-  }});
-  updateBtns('ch'+ch);
-}}
-function searchFrames() {{
-  const q = document.getElementById('searchInput').value.trim().toLowerCase();
-  document.querySelectorAll('.frame-section').forEach(el => {{
-    if (!q) {{ el.style.display = ''; return; }}
-    const id = (el.querySelector('.id')?.textContent || '').toLowerCase();
-    const name = (el.querySelector('.name')?.textContent || '').toLowerCase();
-    const dbc = (el.querySelector('.dbc-tag')?.textContent || '').toLowerCase();
-    const sigs = Array.from(el.querySelectorAll('.verdict-table td:first-child'))
-                      .map(td => td.textContent.toLowerCase()).join(' ');
-    const hit = id.includes(q) || name.includes(q) || dbc.includes(q) || sigs.includes(q);
-    el.style.display = hit ? '' : 'none';
-  }});
-  updateBtns('search');
-}}
-function expandAll() {{
-  document.querySelectorAll('.frame-section').forEach(el => el.classList.remove('collapsed'));
-}}
-function collapseAll() {{
-  document.querySelectorAll('.frame-section').forEach(el => el.classList.add('collapsed'));
-}}
-function toggleFrame(header) {{
-  const section = header.parentElement;
-  section.classList.toggle('collapsed');
-  header.setAttribute('aria-expanded', String(!section.classList.contains('collapsed')));
-}}
-function activateOnKey(evt) {{
-  if (evt.key === 'Enter' || evt.key === ' ') {{
-    evt.preventDefault();
-    evt.currentTarget.click();
-  }}
-}}
-function toggleRcCharts() {{
-  const body = document.getElementById('rcChartsBody');
-  const btn = document.getElementById('rcChartsToggle');
-  if (!body || !btn) return;
-  const hidden = body.style.display === 'none';
-  body.style.display = hidden ? '' : 'none';
-  btn.textContent = hidden ? '隐藏趋势图' : '查看趋势图';
-  btn.setAttribute('aria-pressed', String(!hidden));
-}}
-function updateBtns(activeId) {{
-  document.querySelectorAll('.filter-bar button').forEach(b => {{
-    if (!b.dataset.filter) return;
-    const active = b.dataset.filter === activeId;
-    b.classList.toggle('active', active);
-    b.setAttribute('aria-pressed', String(active));
-  }});
-}}
-const RC_X0 = {RC_X0}, RC_X1 = {RC_X1}, RC_Y0 = {RC_Y0}, RC_Y1 = {RC_Y1};
-function rcData(svg) {{
-  // Build once per chart on first hover — iterating SVGPointList and
-  // querying dots on every pointermove is what makes hovering janky.
-  if (svg._rcData) return svg._rcData;
-  const poly = svg.querySelector('.rc-line');
-  const pts = [];
-  if (poly) {{
-    for (let i = 0; i < poly.points.length; i++) {{
-      pts.push(poly.points[i].x, poly.points[i].y);
-    }}
-  }}
-  const dots = [];
-  svg.querySelectorAll('.rc-err-dot').forEach(c => {{
-    dots.push({{ x: +c.getAttribute('cx'), y: +c.getAttribute('cy'),
-                cat: c.dataset.cat || '' }});
-  }});
-  svg._rcData = {{ pts, dots, out: svg.parentElement.querySelector('.rc-readout'),
-                  cross: svg.querySelector('.rc-crosshair'),
-                  t0: +svg.dataset.t0, span: +svg.dataset.tspan,
-                  vmax: +svg.dataset.vmax, sig: svg.dataset.sig || '' }};
-  return svg._rcData;
-}}
-function rcNearestIdx(pts, x) {{
-  // Points are x-sorted: binary search over the flat [x0,y0,x1,y1,...] array
-  let lo = 0, hi = pts.length / 2 - 1;
-  while (lo < hi) {{
-    const mid = (lo + hi) >> 1;
-    if (pts[mid * 2] < x) lo = mid + 1; else hi = mid;
-  }}
-  if (lo > 0 && Math.abs(pts[(lo - 1) * 2] - x) < Math.abs(pts[lo * 2] - x)) lo -= 1;
-  return lo;
-}}
-function rcChartHover(svg, evt) {{
-  const d = rcData(svg);
-  if (!d.pts.length) return;
-  const rect = svg.getBoundingClientRect();
-  if (!rect.width) return;
-  const vx = (evt.clientX - rect.left) * (1000 / rect.width);
-  const p = rcNearestIdx(d.pts, vx);
-  const px = d.pts[p * 2], py = d.pts[p * 2 + 1];
-  const t = d.t0 + (px - RC_X0) / (RC_X1 - RC_X0) * d.span;
-  const v = Math.round(d.vmax * (RC_Y0 - py) / (RC_Y0 - RC_Y1));
-  let cat = '', ed = 8;
-  for (const c of d.dots) {{
-    const dist = Math.hypot(c.x - px, c.y - py);
-    if (dist < ed) {{ ed = dist; cat = c.cat; }}
-  }}
-  if (d.out) {{
-    d.out.textContent = d.sig + ' · t=' + t.toFixed(4) + 's · value=' + v +
-                        (cat ? ' · ' + cat : '');
-    d.out.style.visibility = 'visible';
-  }}
-  if (d.cross) {{
-    d.cross.setAttribute('x1', px);
-    d.cross.setAttribute('x2', px);
-    d.cross.style.visibility = 'visible';
-  }}
-}}
-function rcChartLeave(svg) {{
-  const d = svg._rcData;
-  if (d) {{
-    if (d.out) d.out.style.visibility = 'hidden';
-    if (d.cross) d.cross.style.visibility = 'hidden';
-  }}
-}}
-document.querySelectorAll('.rc-svg').forEach(svg => {{
-  let raf = 0;
-  svg.addEventListener('pointermove', evt => {{
-    if (raf) return;
-    raf = requestAnimationFrame(() => {{ raf = 0; rcChartHover(svg, evt); }});
-  }});
-  svg.addEventListener('pointerleave', () => {{
-    if (raf) {{ cancelAnimationFrame(raf); raf = 0; }}
-    rcChartLeave(svg);
-  }});
-}});
+window.REPORT_META = {meta_json};
+window.REPORT_INDEX = {index_json};
+window.REPORT_PAGES = {pages_json};
+</script>
+<script>
+{report_script()}
 </script>
 </body>
 </html>"""
@@ -802,94 +501,116 @@ def _group_verdicts(verdicts: list) -> dict[tuple, list]:
                  getattr(verdict, "frame_index", 0))].append(verdict)
     return grouped
 
+def _build_search_index(records: list[tuple], page_size: int,
+                        report: VerifyReport) -> list[dict]:
+    """Message-level search index shared by every page (cross-page search).
+
+    Each entry carries the frame ID, name, DBC, signal names and the page
+    numbers where the message appears. It stays tiny even for a huge trace,
+    so embedding it in every page keeps each HTML self-contained.
+    """
+    messages: dict[tuple[int, int], dict] = {}
+    names: dict[tuple[int, int], tuple[str, str]] = {}
+    for idx, (key, verdicts, _fdata) in enumerate(records):
+        page_no = idx // page_size + 1 if page_size > 0 else 1
+        fid, ch = key[1], key[2]
+        mkey = (ch, fid)
+        entry = messages.get(mkey)
+        if entry is None:
+            if mkey not in names:
+                names[mkey] = (report.get_frame_name(fid, ch) or "",
+                               report.get_frame_dbc_source(fid, ch) or "")
+            name, dbc = names[mkey]
+            entry = {
+                "channel": ch,
+                "id": f"0x{fid:03X}",
+                "name": name,
+                "dbc": dbc,
+                "signals": set(),
+                "count": 0,
+                "pages": [],
+            }
+            messages[mkey] = entry
+        entry["signals"].update(
+            v.signal_name for v in verdicts if getattr(v, "signal_name", ""))
+        entry["count"] += 1
+        if not entry["pages"] or entry["pages"][-1] != page_no:
+            entry["pages"].append(page_no)
+    result = []
+    for mkey in sorted(messages):
+        entry = messages[mkey]
+        entry["signals"] = " ".join(sorted(entry["signals"]))
+        result.append(entry)
+    return result
+
+
+def _render_sections(page_records: list[tuple], report: VerifyReport) -> list[str]:
+    """Render one internal page's frame sections."""
+    lazy_sections = len(page_records) > LAZY_SECTION_THRESHOLD
+    sections = []
+    for key, f_verdicts, fdata in page_records:
+        fid, ch = key[1], key[2]
+        fname = report.get_frame_name(fid, ch)
+        dbc_src = report.get_frame_dbc_source(fid, ch)
+        sections.append(_build_frame_html(
+            f_verdicts, fdata, fname, channel=ch, dbc_source=dbc_src,
+            lazy_body=lazy_sections))
+    return sections
+
 
 def write_html(report: VerifyReport, file_path: str, only_failures: bool = False,
                max_sections: int | None = None,
                written_paths: list[str] | None = None) -> str:
-    """Write verification results to self-contained HTML file(s) with hex-dump view.
+    """Write verification results to ONE self-contained HTML file with hex view.
 
     Features:
     - Channel display and per-channel filtering
     - DBC source tag for each frame
     - Full payload hex dump with CRC/RC highlighting
-    - Hover tooltips, collapsible sections, filter buttons
+    - Hover tooltips, collapsible sections, filter buttons, cross-page search
 
-    Beyond ``SPLIT_MAX_SECTIONS`` frame sections the report splits into
-    several complete pages: the main file (with RC trend charts and the split
-    notice) plus ``<stem>_p2.html``…, cross-linked relatively (CLI writes them
-    side by side; the web maps /api/runs/<id>/<filename> onto the cached
-    parts).
+    Frame sections are paginated inside that one file, never truncated:
+    pages beyond the first are gzip+base64 chunks inflated on demand by the
+    page script, so only the current page enters the DOM while every frame
+    stays embedded. A smaller report (one page) is written as static HTML.
 
-    ``max_sections`` caps the frame sections of ONE report (``None`` →
-    ``REPORT_FULL_MAX_SECTIONS``, 0 = unlimited). A per-frame hex dump is
-    ~1KB/section, so an unlimited big trace yields several hundred MB: beyond
-    the limit the report first downgrades to failures-only, and only beyond
-    that truncates to the first N sections — both are announced at the top of
-    the report, never silently dropped.
-
-    ``only_failures`` / the failures-only downgrade keep the whole frame: its
-    passing CRC/RC verdicts and byte highlights stay visible, so a wrong CRC
-    next to a healthy counter is distinguishable from missing protection data.
+    ``max_sections`` is the number of frame sections per internal page
+    (``None`` → ``SPLIT_MAX_SECTIONS``); 0 puts every section on one page.
+    ``only_failures`` filters FRAMES, not verdicts inside a frame: a failing
+    frame keeps its passing CRC/RC verdicts too, otherwise the reader cannot
+    tell a wrong CRC with a healthy counter from missing protection data.
 
     Args:
-        written_paths: Optional list; every written page path is appended (the
-            split parts included) so the CLI can announce them.
+        written_paths: Optional list; receives the single written report path.
 
     Returns:
-        Notice for the caller (empty string = no report-section downgrade or
-        truncation). The frame-cap notice is written into the HTML only:
-        callers already surface ``report.frames_truncated`` themselves, so
-        returning it too produced two identical warning boxes in the web UI.
+        Notice for the caller (empty string). The frame-cap notice is written
+        into the HTML only: callers already surface ``report.frames_truncated``
+        themselves, so returning it too produced duplicate warning boxes.
     """
-
-    limit = REPORT_FULL_MAX_SECTIONS if max_sections is None else max_sections
+    page_size = SPLIT_MAX_SECTIONS if max_sections is None else max_sections
     notes: list[str] = []
-    caller_notes: list[str] = []
     if report.frames_truncated:
         notes.append(
             f"只校验了前 {report.frame_limit} 帧(帧上限),"
             "其余帧未校验 — 通过率仅代表这部分帧")
+    note = ";".join(notes)
 
     # "Only failures" filters FRAMES, not verdicts inside a frame: a failing
     # frame keeps its passing CRC/RC verdicts too, otherwise the reader cannot
     # tell a wrong CRC with a healthy counter from missing protection data.
     all_grouped = _group_verdicts(report.verdicts)
-    failed_keys = {(v.timestamp, v.frame_id, getattr(v, "channel", 0),
-                    getattr(v, "frame_index", 0))
-                   for v in report.failed}
+    if only_failures:
+        failed_keys = {(v.timestamp, v.frame_id, getattr(v, "channel", 0),
+                        getattr(v, "frame_index", 0))
+                       for v in report.failed}
+        grouped = {key: verdicts for key, verdicts in all_grouped.items()
+                   if key in failed_keys}
+    else:
+        grouped = all_grouped
 
-    def _failing_frames() -> dict[tuple[float, int, int], list]:
-        return {key: verdicts for key, verdicts in all_grouped.items()
-                if key in failed_keys}
-
-    grouped = _failing_frames() if only_failures else all_grouped
-    effective_only_failures = only_failures
-    if limit and not only_failures and len(grouped) > limit and report.failed:
-        # A full per-frame report of a big trace would be hundreds of MB;
-        # the failures-only view is what there is to see.
-        message = (f"帧段 {len(grouped)} 超过单份报告上限 {limit},"
-                   "已自动改为只保留失败帧(完整逐帧视图请分段校验或调大 "
-                   "output.max_report_sections)")
-        notes.append(message)
-        caller_notes.append(message)
-        grouped = _failing_frames()
-        effective_only_failures = True
-
-    truncated = bool(limit) and len(grouped) > limit
-    if truncated:
-        kept = sorted(grouped.items(), key=lambda x: (x[0][1], x[0][0]))[:limit]
-        grouped = dict(kept)
-        message = (f"帧段仍超过上限,已截断为前 {limit} 段"
-                   "(完整数据请减小帧上限或分批校验)")
-        notes.append(message)
-        caller_notes.append(message)
-    note = ";".join(notes)
-
-    # Collect unique channels
+    records: list[tuple] = []
     channels: set[int] = set()
-
-    # Build frame HTML sections
-    frame_sections = []
     for key, f_verdicts in sorted(
             grouped.items(), key=lambda x: (x[0][1], x[0][0], x[0][2],
                                             x[0][3] if len(x[0]) > 3 else 0)):
@@ -898,14 +619,16 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
         fdata = report.get_frame_data(ts, fid, ch, frame_index)
         if fdata is None:
             continue
+        records.append((key, f_verdicts, fdata))
         channels.add(ch)
 
-        fname = report.get_frame_name(fid, ch)
-        dbc_src = report.get_frame_dbc_source(fid, ch)
-        section_html = _build_frame_html(
-            f_verdicts, fdata, fname, channel=ch, dbc_source=dbc_src
-        )
-        frame_sections.append(section_html)
+    effective_size = page_size if page_size > 0 else len(records)
+    if page_size > 0:
+        pages = [records[i:i + page_size]
+                 for i in range(0, len(records), page_size)] or [[]]
+    else:
+        pages = [records]
+    search_index = _build_search_index(records, effective_size, report)
 
     # Compute separate CRC and RC stats. RC is counted by sample: failing
     # frames fold into one verdict, so counting verdicts makes 1800 failing
@@ -918,9 +641,9 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
 
     dbc_display = ", ".join(report.dbc_paths) if report.dbc_paths else report.dbc_path
 
-    # RC trends only live on the main file (part 1) — parts stay lean.
+    # RC trend charts live once in the shared shell (not per embedded page).
     rc_charts_html = _build_rc_charts(
-        report, only_failures=effective_only_failures)
+        report, only_failures=only_failures)
     # DLC gate diagnostics — only shown when the gate actually skipped frames
     dlc_note = (f"DLC 不匹配跳过: {report.dlc_mismatch_skipped} 帧"
                 if report.dlc_mismatch_skipped else "")
@@ -947,16 +670,25 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
             ch_buttons += (f'<button data-filter="ch{ch}" '
                            f'onclick="showChannel({ch})">CH{ch}</button>')
 
-    pages = [frame_sections[i:i + SPLIT_MAX_SECTIONS]
-             for i in range(0, len(frame_sections), SPLIT_MAX_SECTIONS)] or [[]]
-    for page_no, page in enumerate(pages, start=1):
-        path = file_path if page_no == 1 else _split_part_path(file_path, page_no)
-        nav = _split_nav(page_no, len(pages), file_path) if len(pages) > 1 else ""
-        html = _page_html(report, page, stats, channels, dbc_display,
-                          rc_charts_html if page_no == 1 else "", ch_buttons,
-                          nav, note)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(html)
-        if written_paths is not None:
-            written_paths.append(path)
-    return ";".join(caller_notes)
+    embedded_pages = None
+    static_sections: list[str] = []
+    if len(pages) > 1:
+        embedded_pages = []
+        for page_records in pages:
+            chunk_html = "".join(_render_sections(page_records, report))
+            gz = gzip.compress(chunk_html.encode("utf-8"), compresslevel=9)
+            embedded_pages.append(base64.b64encode(gz).decode("ascii"))
+    else:
+        static_sections = _render_sections(pages[0], report)
+    nav = (_page_nav(len(pages), len(records), effective_size)
+           if len(pages) > 1 else "")
+    html = _page_html(report, static_sections, stats, channels, dbc_display,
+                      rc_charts_html, ch_buttons, nav, note,
+                      page_meta={"page": 1, "total": len(pages)},
+                      search_index=search_index,
+                      embedded_pages=embedded_pages)
+    with open(file_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    if written_paths is not None:
+        written_paths.append(file_path)
+    return ""

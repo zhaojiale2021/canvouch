@@ -41,7 +41,7 @@ _FALLBACK: dict[str, Any] = {
         "suffix": [
             r"(?i)(_counter$|_alive$|_msgcntr$|_messagecounter$"
             r"|_message_counter$|_alivecounter$|_alivecnt$|_cntr$"
-            r"|_rollgcntr$|_rollingcounter$)"
+            r"|_rollgcntr$|_rollingcounter$|_sequencecounter$)"
         ],
         "exclude": [r"(?i)block_?counter"],
     },

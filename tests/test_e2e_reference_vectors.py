@@ -159,6 +159,19 @@ P05_OUTCOMES = [
     ("0000000000000000fbd6010000000000", 0x1234, 64, 0xFBD6),
 ]
 
+# Vendor P05 radar variant (BAIC B81VS radar buses, Jira IDC310BAICREQ-4694):
+# CRC16-CCITT-FALSE big-endian in bytes 0..1, rolling counter in byte 2.
+# CRC input: payload[3:64], then counter byte 2, then the 16-bit DataID
+# high byte first. Captured frames (0x429, DataID 0x9240).
+P05R_OUTCOMES = [
+    ("a2b0450000000000000000000000000000000000000000000000000000000000"
+     "0000000000000000000000080000000000080400200000004000800800800800",
+     0x9240, 0xA2B0),
+    ("fbe0460000000000000000000000000000000000000000000000000000000000"
+     "0000000000000000000000080000000000080400200000004000800800800800",
+     0x9240, 0xFBE0),
+]
+
 P01_OUTCOMES = [
     # Profile 1, DATAID_BOTH: DataID 0x0123 prepended low byte first.
     ("cc00000000000000", 0x0123, 0xCC),
@@ -265,6 +278,19 @@ P02_SEQUENCE = [
     (7, 0x65), (8, 0x08), (9, 0x1D), (10, 0x9E), (11, 0x37), (12, 0x0B),
     (13, 0x1E), (14, 0x9D), (15, 0xCD), (0, 0x0E),
 ]
+
+
+@pytest.mark.parametrize("frame_hex,dataid,expected", P05R_OUTCOMES)
+def test_profile5_radar_variant_captured_vectors(frame_hex, dataid, expected):
+    """Profile 5 radar variant: payload 3..63, counter byte 2 as trailer,
+    DataID high byte first, no byte swap."""
+    data = bytes.fromhex(frame_hex)
+    assert len(data) == 64
+    verdict = _verify(
+        "p05r", data, dataid=dataid, start_bit=0, length=16,
+        byte_order="big_endian", dlc=64)
+    assert verdict.is_pass, verdict.detail
+    assert verdict.expected_value == expected
 
 
 @pytest.mark.parametrize("frame_hex,dataid,start_bit,expected", P05_OUTCOMES)

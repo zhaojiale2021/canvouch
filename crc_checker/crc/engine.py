@@ -61,42 +61,10 @@ class CRCEngine:
 
     def compute(self, data: bytes) -> int:
         """Compute CRC over arbitrary bytes."""
+        if self.params.checksum_type != "crc" or self.params.polynomial == 0:
+            return self._compute_non_crc(data)
         mask = self._mask
         width = self.params.width
-
-        if self.params.checksum_type == "sum":
-            # Plain additive sum: (Byte0+Byte1+...+ByteN) AND 0xFF, no final XOR
-            result = 0
-            for byte in data:
-                result = (result + byte) & mask
-            return result
-
-        if self.params.checksum_type == "sum_xor":
-            # Additive sum with final XOR: ((Byte0+...+ByteN) AND 0xFF) XOR 0xFF
-            # (mirrors crc_calculatecrcxor: uint8 accumulation + final XOR)
-            result = 0
-            for byte in data:
-                result = (result + byte) & mask
-            return (result ^ self.params.final_xor) & mask
-
-        if self.params.checksum_type == "xor_seed":
-            # Byte-wise XOR with a constant seed: seed XOR Byte0 XOR Byte1 ...
-            # with a per-message constant seed, e.g. 0x01 ^ 0x27 for YAS_1;
-            # mirrors crc_calculatecrcxor_seed)
-            result = self.params.initial_value & mask
-            for byte in data:
-                result ^= byte
-            return result & mask
-
-        if self.params.polynomial == 0:
-            # XOR8 simple checksum. Seed with initial_value and apply
-            # final_xor like the xor_seed / sum_xor branches — both default
-            # to 0 in the built-in preset, so its behaviour is unchanged.
-            result = self.params.initial_value & mask
-            for byte in data:
-                result ^= byte
-            return (result ^ self.params.final_xor) & mask
-
         if self.params.reflect_in:
             crc = self._compute_reflected(data)
             # The right-shifting algorithm produces the *reflected* result.
@@ -108,9 +76,37 @@ class CRCEngine:
             crc = self._compute_non_reflected(data)
             if self.params.reflect_out:
                 crc = self._reflect_bits(crc, width)
-
         crc ^= self.params.final_xor
         return crc & mask
+
+    def _compute_non_crc(self, data: bytes) -> int:
+        """Non-CRC checksum families (sum / sum_xor / xor_seed / xor_nibble)."""
+        mask = self._mask
+        kind = self.params.checksum_type
+        if kind in ("sum", "sum_xor"):
+            # Plain additive sum; sum_xor adds a final XOR (crc_calculatecrcxor).
+            result = 0
+            for byte in data:
+                result = (result + byte) & mask
+            if kind == "sum_xor":
+                result ^= self.params.final_xor
+            return result & mask
+        if kind == "xor_nibble":
+            # Byte-wise XOR folded to one nibble: high nibble XOR low nibble.
+            # EPS_SAS shares byte 0 between high-nibble checksum and low-nibble
+            # counter; the masked trailer (0x0F) adds the counter nibble.
+            result = self.params.initial_value & mask
+            for byte in data:
+                result ^= byte
+            folded = ((result >> 4) ^ (result & 0x0F)) & 0x0F
+            return (folded ^ self.params.final_xor) & 0x0F
+        # xor_seed and XOR8 (crc type with poly 0): seed XOR every byte.
+        result = self.params.initial_value & mask
+        for byte in data:
+            result ^= byte
+        if kind == "xor_seed":
+            return result & mask
+        return (result ^ self.params.final_xor) & mask
 
     def _compute_reflected(self, data: bytes) -> int:
         """Right-shifting (reflected) CRC computation.
@@ -186,35 +182,45 @@ class CRCEngine:
         # Determine which bytes to use for CRC (exclude CRC bytes)
         compute_bytes = self._extract_range(bytes(data), crc_range, len(data),
                                             crc_byte_start, crc_byte_end)
+        if crc_range.reverse_range:
+            compute_bytes = compute_bytes[::-1]
 
-        # Prepend/append DataID if present (AUTOSAR E2E). Profile 4 carries the
-        # DataID as an explicit payload field, already inside compute_bytes —
-        # injecting it again would shift every CRC input byte.
-        if crc_range.dataid is not None and crc_range.dataid_in_crc:
-            dataid_lo = crc_range.dataid & 0xFF
-            dataid_hi = (crc_range.dataid >> 8) & 0xFF
-            if crc_range.dataid_mode == "low" or (
-                    not crc_range.dataid_mode and crc_range.dataid_width == 1):
-                # P02: the CRC input is the single DataIDList[counter] byte
-                dataid_bytes = bytes([dataid_lo])
-            elif crc_range.dataid_mode == "nibble":
-                # P11 DATAID_NIBBLE: low byte, then a zero placeholder for the
-                # high byte (the high nibble travels inside the payload).
-                if crc_range.dataid_byte_order == "hi_lo":
-                    dataid_bytes = bytes([0x00, dataid_lo])
-                else:
-                    dataid_bytes = bytes([dataid_lo, 0x00])
-            elif crc_range.dataid_byte_order == "hi_lo":
-                dataid_bytes = bytes([dataid_hi, dataid_lo])
-            else:
-                dataid_bytes = bytes([dataid_lo, dataid_hi])
-            if dataid_bytes:
-                if crc_range.dataid_position == "append":
-                    compute_bytes = compute_bytes + dataid_bytes
-                else:
-                    compute_bytes = dataid_bytes + compute_bytes
+        # A trailer byte sits outside the protected range but still takes
+        # part in the CRC, appended after the range bytes (vendor P05
+        # variant: payload bytes, then the rolling-counter byte, then the
+        # DataID; EPS_SAS: low nibble of the checksum byte). Injected before
+        # the DataID so the DataID stays last.
+        compute_bytes = self._append_trailer(
+            compute_bytes, data, crc_range,
+            (checksum_start_bit, checksum_length, byte_order))
+        return self._inject_dataid(compute_bytes, crc_range)
 
-        return compute_bytes
+    @staticmethod
+    def _inject_dataid(compute_bytes: bytes, crc_range: CRCRange) -> bytes:
+        """Prepend/append the DataID bytes per AUTOSAR E2E layout."""
+        if crc_range.dataid is None or not crc_range.dataid_in_crc:
+            return compute_bytes
+        dataid_lo = crc_range.dataid & 0xFF
+        dataid_hi = (crc_range.dataid >> 8) & 0xFF
+        if crc_range.dataid_mode == "low" or (
+                not crc_range.dataid_mode and crc_range.dataid_width == 1):
+            # P02: the CRC input is the single DataIDList[counter] byte
+            dataid_bytes = bytes([dataid_lo])
+        elif crc_range.dataid_mode == "nibble":
+            # P11 DATAID_NIBBLE: low byte, then a zero placeholder for the
+            # high byte (the high nibble travels inside the payload).
+            dataid_bytes = (bytes([0x00, dataid_lo])
+                            if crc_range.dataid_byte_order == "hi_lo"
+                            else bytes([dataid_lo, 0x00]))
+        elif crc_range.dataid_byte_order == "hi_lo":
+            dataid_bytes = bytes([dataid_hi, dataid_lo])
+        else:
+            dataid_bytes = bytes([dataid_lo, dataid_hi])
+        if not dataid_bytes:
+            return compute_bytes
+        if crc_range.dataid_position == "append":
+            return compute_bytes + dataid_bytes
+        return dataid_bytes + compute_bytes
 
     def compute_for_frame(self, frame: CanFrame, crc_range: CRCRange,  # pylint: disable=too-many-arguments,too-many-positional-arguments
                           checksum_start_bit: int, checksum_length: int,
@@ -256,3 +262,51 @@ class CRCEngine:
                 return payload[:rel_start] + payload[rel_end:]
             return payload
         raise ValueError(f"Unknown CRC range mode: {crc_range.mode!r}")
+
+    @staticmethod
+    def _signal_byte_mask(start_bit: int, length: int, byte_order: str,
+                          byte_index: int) -> int:
+        """Bit mask (LSB = bit0) a checksum field occupies in one byte."""
+        mask = 0
+        if byte_order == "big_endian":
+            byte_idx = start_bit // 8
+            bit = 7 - (start_bit % 8)
+            for _ in range(length):
+                if byte_idx == byte_index:
+                    mask |= 1 << bit
+                if bit == 0:
+                    bit = 7
+                    byte_idx += 1
+                else:
+                    bit -= 1
+            return mask
+        for offset in range(length):
+            pos = start_bit + offset
+            if pos // 8 == byte_index:
+                mask |= 1 << (pos % 8)
+        return mask
+
+    @staticmethod
+    def _append_trailer(compute_bytes: bytes, data: bytearray,
+                        crc_range: CRCRange, checksum: tuple) -> bytes:
+        """Append the optional trailer byte outside the protected range.
+
+        Vendor P05 radar variant: the rolling-counter byte sits before the
+        protected payload (range starts after it) but still feeds the CRC,
+        after the payload bytes and before an appended DataID. EPS_SAS shares
+        byte 0 between the high-nibble checksum and low-nibble counter; a
+        masked trailer (0x0F) is allowed when its mask does not overlap the
+        checksum field bits.
+        """
+        trailer = crc_range.trailer_byte
+        if trailer < 0 or trailer >= len(data):
+            return compute_bytes
+        mask = crc_range.trailer_mask & 0xFF
+        if mask == 0:
+            return compute_bytes
+        start_bit, length, byte_order = checksum
+        crc_bits = CRCEngine._signal_byte_mask(
+            start_bit, length, byte_order, trailer)
+        if crc_bits & mask:
+            return compute_bytes
+        return compute_bytes + bytes([data[trailer] & mask])

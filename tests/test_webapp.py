@@ -352,7 +352,10 @@ class TestServiceHelpers:
         stored = store.get("r0")
         assert stored is not None
         assert stored.payload["result_truncated"] is True
-        assert "failures" not in stored.payload["reports"][0]
+        # The key stays (as an empty list) so the result view never has to
+        # guess whether a list was dropped or absent.
+        assert isinstance(stored.payload["reports"][0]["failures"], list)
+        assert not stored.payload["reports"][0]["failures"]
 
     def test_run_store_removes_split_parts_on_evict(self, tmp_path):
         """Evicting a run also removes its split parts (deleting only the
@@ -525,10 +528,8 @@ class TestApi:
         assert main.is_file()
         assert not (tmp_path / "runs" / f"{run_id}.html").exists()
 
-    def test_report_split_parts_served(self, client, monkeypatch):
-        """Over-limit reports are split: the main file carries a nav bar,
-        part URLs are downloadable, unknown parts 404.
-        """
+    def test_report_multi_page_is_one_html(self, client, monkeypatch, tmp_path):
+        """Large reports stay ONE HTML file with embedded internal pages."""
         monkeypatch.setattr(html_mod, "SPLIT_MAX_SECTIONS", 100)
         with open(EXAMPLE_TRACE, "rb") as handle:
             response = client.post("/api/verify", data={
@@ -536,19 +537,23 @@ class TestApi:
             }, files={"file": (EXAMPLE_TRACE.name, handle)})
         body = wait_for_result(client, response)
         run_id = body["run_id"]
+        assert body["report_parts"] == 1
+        assert body["report_page_urls"] == [f"/api/runs/{run_id}/report.html"]
+        assert "report_zip_url" not in body
         main = client.get(body["report_url"])
         assert main.status_code == 200
-        assert "page-nav" in main.text  # split notice + prev/next page links
-        assert f'href="{run_id}_p2.html"' in main.text
-        # The nav's relative link resolves to the part route and works.
-        part = client.get(f"/api/runs/{run_id}/{run_id}_p2.html")
-        assert part.status_code == 200
-        assert "page-nav" in part.text
-        # Unknown part names (traversal / made-up) are rejected.
-        assert client.get(f"/api/runs/{run_id}/{run_id}_p9.html").status_code == 404
+        assert "page-nav" in main.text  # internal pagination nav
+        assert "window.REPORT_PAGES" in main.text  # embedded compressed pages
+        assert "window.REPORT_INDEX" in main.text  # cross-page search index
+        assert "跨页搜索" in main.text
+        # No split files are written beside the main report.
+        run_dir = tmp_path / "runs" / run_id
+        assert [p.name for p in run_dir.glob("*.html")] == [f"{run_id}.html"]
+        # Unknown part names (traversal / made-up) are still rejected.
+        assert client.get(f"/api/runs/{run_id}/{run_id}_p2.html").status_code == 404
         assert client.get(f"/api/runs/{run_id}/..%2F..%2Fetc.html").status_code == 404
         # Parts of another run must not be reachable via this run's URL (directory isolation)
-        assert client.get(f"/api/runs/{run_id}/otherrun_p2.html").status_code == 404
+        assert client.get(f"/api/runs/{run_id}/otherrun.html").status_code == 404
 
     def test_verify_unknown_project(self, client):
         """An unknown project id is rejected with 404."""
@@ -1306,3 +1311,34 @@ class TestWebHardening:
         assert len(report["frames"]) <= 100
         assert len(report["rc_trends"]) <= 10
         assert report["failures_truncated"] is True
+
+    def test_last_resort_keeps_result_list_keys(self, monkeypatch):
+        """Even when every list is dropped, the keys stay as empty lists.
+
+        The web result view reads ``report.failures`` / ``report.frames``
+        unconditionally; removing the keys made the whole panel fail to
+        render for large traces (141k frames).
+        """
+        # pylint: disable=import-outside-toplevel
+        from webapp import service
+        # pylint: disable=protected-access
+
+        monkeypatch.setattr(service, "MAX_JOB_RESULT_BYTES", 500)
+        result = {
+            "run_id": "r",
+            "reports": [{
+                "check_fail": 3,
+                "failures": [{"detail": "x" * 2000} for _ in range(5)],
+                "frames": [{"frame_id": 1, "failures": [{"d": "y" * 2000}]}],
+                "rc_trends": [{"signal": "a", "points": [[0, 1]] * 50}],
+            }],
+        }
+        bounded = service._bounded_result(result)
+        report = bounded["reports"][0]
+        assert isinstance(report["failures"], list) and not report["failures"]
+        assert isinstance(report["frames"], list) and not report["frames"]
+        assert isinstance(report["rc_trends"], list) and not report["rc_trends"]
+        assert report["failures_truncated"] is True
+        assert report["frames_truncated"] is True
+        assert report["rc_trends_truncated"] is True
+        assert report["check_fail"] == 3

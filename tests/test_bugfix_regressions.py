@@ -875,13 +875,15 @@ def test_reflect_in_without_reflect_out_reflects_result():
     assert CRCEngine(params).compute(b"\x01\x02") == expected
 
 
-def test_split_nav_keeps_configured_suffix():
-    """Split-part links must match the files actually written."""
-    from crc_checker.report.html import _split_nav  # pylint: disable=import-outside-toplevel
+def test_page_nav_is_internal_single_file():
+    """Large reports paginate inside ONE HTML file, never as sibling pages."""
+    from crc_checker.report.html import _page_nav  # pylint: disable=import-outside-toplevel
 
-    nav = _split_nav(1, 2, "report.htm")
-    assert "report_p2.htm" in nav
-    assert "report_p2.html" not in nav
+    nav = _page_nav(3, 20, 10)
+    assert 'id="reportPageNav"' in nav
+    assert "报告共 3 页" in nav
+    assert 'href="report_p2.htm"' not in nav
+    assert "showReportPage(3)" in nav
 
 
 def test_zero_length_payload_renders_instead_of_crashing():

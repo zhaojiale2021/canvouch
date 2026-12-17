@@ -44,6 +44,7 @@ CONFIG_SCHEMA_DOC = """
     // "range_overrides": {             // per-message/signal CRC range, e.g. the
     //   "CCU_1_CRC_2": {               // second E2E instance of one message
     //     "mode": "custom_range", "start_byte": 13, "end_byte": 32
+    //     // optional: "reverse": true, "trailer_byte": 0, "trailer_mask": 15
     //   }
     // },
     // "dataid_lists": {                // Profile 2/22 only: 16 bytes, indexed by
@@ -60,7 +61,7 @@ CONFIG_SCHEMA_DOC = """
     //   "xor": "0xFF",
     //   "reflect_in": false,
     //   "reflect_out": false,
-    //   "type": "crc"                   // "crc" | "sum" | "sum_xor" | "xor_seed"
+    //   "type": "crc"                   // "crc" | "sum" | "sum_xor" | "xor_seed" | "xor_nibble"
     // }
   },
 
@@ -103,9 +104,9 @@ CONFIG_SCHEMA_DOC = """
     "format": "html",                    // table | html | json
     "file": "report.html",
     "only_failures": false,
-    // Frame-section cap per report (a per-frame hex dump is ~1KB/section).
-    // Beyond it the report first downgrades to failures-only, then truncates,
-    // saying so at the top. 0 = unlimited; omit = built-in default.
+    // Frame sections per internal page of the single HTML report.
+    // All pages are embedded (gzip+base64) in that one file and rendered on
+    // demand, never truncated. 0 = all sections on one page; omit = 1000.
     "max_report_sections": null
   },
 

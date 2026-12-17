@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+import base64
+import gzip
+import json
 import os
 import pathlib
 import re
@@ -25,12 +28,12 @@ from crc_checker.verify.engine import VerifyEngine
 
 
 def _all_pages(file_path: str) -> str:
-    """Concatenation of the main report file + all split parts (for cross-page assertions)."""
-    stem = os.path.splitext(file_path)[0]
-    text = ""
-    for path in sorted(pathlib.Path(os.path.dirname(file_path)).glob(
-            f"{os.path.basename(stem)}*.html")):
-        text += path.read_text(encoding="utf-8")
+    """Report shell + every embedded internal page (for cross-page assertions)."""
+    text = pathlib.Path(file_path).read_text(encoding="utf-8")
+    match = re.search(r"window\.REPORT_PAGES = (\[.*?\]);\n", text, re.S)
+    if match:
+        for chunk in json.loads(match.group(1)):
+            text += gzip.decompress(base64.b64decode(chunk)).decode("utf-8")
     return text
 
 
@@ -333,10 +336,8 @@ class TestHtmlTrendCharts:
         assert "rc-err-dot" in html
 
 
-class TestReportSizeLimit:
-    """Large-trace report size cap: over the limit, first downgrade to
-    failures-only frames, only then truncate (both announced).
-    """
+class TestReportPagination:
+    """Over one page the report paginates; every section is preserved."""
 
     def _report(self, values):
         pm = DBCProtectionMap()
@@ -353,40 +354,41 @@ class TestReportSizeLimit:
         return note, _all_pages(path)
 
     def test_full_report_below_limit_is_untouched(self):
-        """Below the section limit the full report is written as usual, with no notice."""
+        """Below the page size the full report is one page, with no notice."""
         note, pages = self._write(self._report([0, 1, 2, 3, 4]), max_sections=100)
         assert note == ""
         assert 'class="report-note"' not in pages
         assert pages.count('class="frame-section') == 5
+        assert 'class="page-nav"' not in pages
 
-    def test_huge_report_falls_back_to_failures_only(self):
-        """Full per-frame output over the limit -> automatically keep only
-        failing frames + say so at the top (no silent data loss).
-        """
-        # 30 clean frames + 1 failure episode (two consecutive 14s): 32 frame
-        # sections, 1 bad episode
-        values = [i % 15 for i in range(30)] + [14, 14]
+    def test_huge_report_splits_instead_of_dropping_clean_frames(self):
+        """A full report over the page size keeps every frame across pages."""
+        # 32 clean frames -> 32 frame sections split over 4 pages (10/page).
+        values = [i % 15 for i in range(32)]
         note, pages = self._write(self._report(values), max_sections=10)
-        assert "已自动改为只保留失败帧" in note
-        assert 'class="report-note"' in pages
-        assert pages.count('class="frame-section') == 1     # only the failing frame
+        assert note == ""
+        assert "已自动改为只保留失败帧" not in pages
+        assert 'class="report-note"' not in pages
+        assert pages.count('class="frame-section') == 32
+        assert "报告共 4 页" in pages
 
-    def test_sections_truncated_when_failures_also_exceed_limit(self):
-        """Truncate only when failing frames alone also exceed the limit,
-        and say that only the first N sections are given.
-        """
-        values = [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]   # several failure episodes
+    def test_failing_only_report_also_paginates_without_truncation(self):
+        """Only-failures reports paginate too; failing frames are not cut off."""
+        values = [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]   # 6 failing frames
         note, pages = self._write(self._report(values), only_failures=True,
                                   max_sections=2)
-        assert "已截断为前 2 段" in note
-        assert pages.count('class="frame-section') == 2
+        assert note == ""
+        assert "已截断" not in pages
+        assert pages.count('class="frame-section') == 6
+        assert "报告共 3 页" in pages
 
-    def test_zero_limit_keeps_everything(self):
-        """max_sections=0 -> unlimited (escape hatch for full per-frame reporting)."""
+    def test_zero_limit_keeps_everything_in_one_page(self):
+        """max_sections=0 -> single page (escape hatch for one-file reporting)."""
         note, pages = self._write(self._report([0, 1, 2, 3, 4, 5, 6, 7, 8]),
                                   max_sections=0)
         assert note == ""
         assert pages.count('class="frame-section') == 9
+        assert 'class="page-nav"' not in pages
 
     def test_only_failures_omits_clean_trend_charts(self):
         """A failures-only report should not pay for clean trend charts."""
