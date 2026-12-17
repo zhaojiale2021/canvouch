@@ -110,7 +110,8 @@
                 "crc",
                 "sum",
                 "sum_xor",
-                "xor_seed"
+                "xor_seed",
+                "xor_nibble"
               ],
               "default": "crc"
             }
@@ -140,7 +141,7 @@
         },
         "profiles": {
           "type": "object",
-          "description": "Per-profile overrides (p01 / p01a / p01l / p01n / p02 / p04 / p05 / p06 / p07 / p08 / p11 / p11n / p22).",
+          "description": "Per-profile overrides (p01 / p01a / p01l / p01n / p02 / p04 / p05 / p05r / p06 / p07 / p08 / p11 / p11n / p22).",
           "additionalProperties": {
             "type": "object",
             "additionalProperties": true
@@ -181,6 +182,21 @@
               "end_byte": {
                 "type": "integer",
                 "minimum": -1
+              },
+              "reverse": {
+                "type": "boolean",
+                "description": "Reverse the extracted range bytes before the CRC (WCBS_ESP_4: Byte7..Byte3)."
+              },
+              "trailer_byte": {
+                "type": "integer",
+                "minimum": -1,
+                "description": "Append a frame byte after the range bytes (e.g. rolling-counter byte or nibble)."
+              },
+              "trailer_mask": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255,
+                "description": "Bit mask applied to trailer_byte (default 0xFF; 15 = low nibble for EPS_SAS)."
               }
             }
           }
@@ -451,7 +467,7 @@
             "null"
           ],
           "minimum": 0,
-          "description": "Frame-section cap per report; 0 = unlimited, omitted = built-in default."
+          "description": "Frame sections per internal page of the single-file HTML report (default 1000); pages are embedded compressed and rendered on demand, never truncated. 0 = every section on one page."
         }
       },
       "patternProperties": {

@@ -237,7 +237,7 @@ rolling_counter:
 | `rc` | `max_valid` / `max_gap` | 计数器最大值及允许的丢帧数 |
 | | `resync_after_s` / `cycle_gap_factor` / `skip_when` | 重同步及按报文跳过规则 |
 | `output` | `format` / `file` / `only_failures` | `table`、`html` 或 `json`、输出路径、只写失败帧 |
-| | `max_report_sections` | 报告帧段上限（默认 30000，0 = 不限） |
+| | `max_report_sections` | 单个 HTML 报告内部每页帧段数（默认 1000；内嵌分页按需渲染、不截断；0 = 全部单页） |
 
 完整字段及校验约束见 [`config.schema.json`](../../config.schema.json)，
 编辑器可用它提供补全和校验；`canvouch gen-config` 可生成带说明的示例。

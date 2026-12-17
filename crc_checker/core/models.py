@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 VALID_RANGE_MODES = frozenset({
     "full_payload", "exclude_crc", "custom_range", "segment",
 })
-CHECKSUM_TYPES = frozenset({"crc", "sum", "sum_xor", "xor_seed"})
+CHECKSUM_TYPES = frozenset({"crc", "sum", "sum_xor", "xor_seed", "xor_nibble"})
 
 
 # pylint: disable=too-many-instance-attributes
@@ -30,7 +30,7 @@ class CRCParams:
     reflect_in: bool = False
     reflect_out: bool = False
     name: str = ""
-    # "crc" | "sum" | "sum_xor" | "xor_seed" (non-CRC checksums)
+    # "crc" | "sum" | "sum_xor" | "xor_seed" | "xor_nibble" (non-CRC checksums)
     checksum_type: str = "crc"
 
     def __post_init__(self):
@@ -85,6 +85,18 @@ class CRCRange:
     length_field: tuple[int, int] | None = None
     dataid_field: tuple[int, int] | None = None
     dataid_nibble_offset: int = -1
+    # >= 0: a payload byte outside the protected range that still takes part
+    # in the CRC, appended after the range bytes and before an appended
+    # DataID (vendor P05 variant: payload, then the rolling-counter byte,
+    # then the DataID). The byte must not sit inside the range or the CRC
+    # field itself. trailer_mask selects which bits of that byte enter the
+    # input (0xFF = whole byte; a nibble mask can share the CRC byte when the
+    # checksum itself occupies the other nibble, e.g. EPS_SAS).
+    trailer_byte: int = -1
+    trailer_mask: int = 0xFF
+    # Reverse the extracted range bytes before they enter the CRC (vendor
+    # WCBS_ESP_4: descending Byte7..Byte3).
+    reverse_range: bool = False
     crc_byte_swap: bool = False  # True = byte-swap computed CRC before comparison (Profile 5)
 
     @classmethod

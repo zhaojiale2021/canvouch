@@ -24,6 +24,7 @@ def generate_example_config(output_path: str):
                 "Optional per-profile overrides; unlisted fields keep the built-in value. "
                 "Profile keys: p01/p01a/p01l/p01n (Profile 1 BOTH/ALT/LOW/NIBBLE), "
                 "p02 (Profile 2, needs dataid_lists), p04 (Profile 4), p05 (Profile 5), "
+                "p05r (Profile 5 radar variant: counter byte trailer), "
                 "p06 (Profile 6), p07 (Profile 7, CRC64), p08 (Profile 8), "
                 "p11/p11n (Profile 11 BOTH/NIBBLE), p22 (Profile 22, needs dataid_lists). "
                 "Example: {\"p01\": {\"preset\": \"CRC8/SAE-J1850-ZERO\", "

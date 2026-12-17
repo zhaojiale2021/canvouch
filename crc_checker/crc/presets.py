@@ -87,6 +87,14 @@ PRESETS: dict[str, CRCParams] = {
         name="XOR8/SEED (byte-wise XOR with constant seed)",
         checksum_type="xor_seed",
     ),
+    # Nibble-folded XOR: XOR all input bytes, then high nibble XOR low nibble.
+    # Used by EPS_SAS (0x180): bytes 1..4 + low nibble of byte 0 (counter).
+    "XOR8/NIBBLE": CRCParams(
+        width=8, polynomial=0x00, initial_value=0x00,
+        final_xor=0x00, reflect_in=False, reflect_out=False,
+        name="XOR8/NIBBLE (byte-wise XOR folded to one nibble)",
+        checksum_type="xor_nibble",
+    ),
 }
 
 
@@ -99,9 +107,9 @@ VALIDATION: dict[str, tuple[str, str]] = {
     "CRC8/SAE-J1850": ("validated", "captured CAN traces, per-message classification"),
     "CRC8/SAE-J1850-ZERO": ("validated", "captured CAN traces, E2E Profile 1"),
     "CRC8/H2F": (
-        "unverified",
-        "AUTOSAR variant (xor 0xFF, check 0xDF), matches firmware "
-        "Crc_CalculateCRC8H2F; no captured trace in this repository",
+        "validated",
+        "captured CAN traces (WCBS_ESP_3/ESP_4); AUTOSAR variant "
+        "(xor 0xFF, check 0xDF), matches firmware Crc_CalculateCRC8H2F",
     ),
     "CRC16/ARC": ("unverified", "no captured trace in this repository"),
     "CRC16/MODBUS": ("unverified", "no captured trace in this repository"),
@@ -117,6 +125,7 @@ VALIDATION: dict[str, tuple[str, str]] = {
     "SUM8": ("validated", "plain additive sum verified; wider variants unverified"),
     "SUM8/XOR-FF": ("validated", "captured CAN traces"),
     "XOR8/SEED": ("validated", "captured CAN traces"),
+    "XOR8/NIBBLE": ("validated", "captured CAN traces, EPS_SAS nibble checksum"),
 }
 
 VALIDATED = "validated"

@@ -122,11 +122,12 @@ class TestPresetValidation:
     def test_verified_algorithms(self):
         """Algorithms checked against real data are marked verified."""
         for name in ("CRC16/CCITT", "CRC8/SAE-J1850-ZERO", "CRC8/SAE-J1850",
-                     "SUM8/XOR-FF", "XOR8/SEED", "SUM8"):
+                     "SUM8/XOR-FF", "XOR8/SEED", "SUM8", "CRC8/H2F",
+                     "XOR8/NIBBLE"):
             assert get_validation(name)[0] == VALIDATED, name
 
     def test_unverified_algorithms(self):
         """Everything else is marked unverified."""
-        for name in ("CRC8/AUTOSAR", "CRC8/H2F", "CRC16/ARC", "CRC16/MODBUS",
+        for name in ("CRC8/AUTOSAR", "CRC16/ARC", "CRC16/MODBUS",
                      "CRC32/AUTOSAR", "CRC32/ETHERNET", "XOR8"):
             assert get_validation(name)[0] == UNVERIFIED, name

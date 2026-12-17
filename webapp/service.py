@@ -13,6 +13,7 @@ import secrets
 import shutil
 import threading
 import time
+import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -81,12 +82,9 @@ def _serialized_size(value) -> int:
 
 
 def _bounded_result(result: dict) -> dict:
-    """Keep one JSON result under :data:`MAX_JOB_RESULT_BYTES`.
+    """Keep one JSON result under MAX_JOB_RESULT_BYTES.
 
-    A successful run can retain thousands of failure rows and trend points.
-    The HTML report is the complete artefact; the in-memory job result and the
-    cached run payload only need enough for the results view, so heavy lists
-    are truncated first and dropped entirely as a last resort.
+    Heavy lists are capped first and dropped entirely as a last resort.
     """
     if _serialized_size(result) <= MAX_JOB_RESULT_BYTES:
         return result
@@ -100,6 +98,15 @@ def _bounded_result(result: dict) -> dict:
             if isinstance(values, list) and len(values) > cap:
                 report[key] = values[:cap]
                 report[f"{key}_truncated"] = True
+        # Per-frame failure copies can exceed the budget on their own — cap them.
+        frames = report.get("frames")
+        if isinstance(frames, list):
+            report["frames"] = [
+                {**frame, "failures": frame["failures"][:20]}
+                if isinstance(frame, dict) and isinstance(frame.get("failures"), list)
+                and len(frame["failures"]) > 20 else frame
+                for frame in frames
+            ]
         trends = report.get("rc_trends")
         if isinstance(trends, list) and len(trends) > 10:
             report["rc_trends"] = trends[:10]
@@ -110,9 +117,13 @@ def _bounded_result(result: dict) -> dict:
     if _serialized_size(trimmed) <= MAX_JOB_RESULT_BYTES:
         return trimmed
 
+    # Keep result-view keys as empty lists so clients never see missing keys.
     trimmed["reports"] = [
-        {key: value for key, value in report.items()
-         if key not in {"failures", "frames", "rc_trends", "signals"}}
+        {**{key: value for key, value in report.items()
+            if key not in {"signals", "failures", "frames", "rc_trends"}},
+         "failures": [], "frames": [], "rc_trends": [],
+         "failures_truncated": True, "frames_truncated": True,
+         "rc_trends_truncated": True}
         for report in reports
     ]
     return trimmed
@@ -645,17 +656,24 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
 
     run_id = run_id or secrets.token_urlsafe(9)
     html_path = None
+    report_parts = 0
+    report_part_names: list[str] = []
     report_note = ""
     if report_dir is not None and reports:
-        # One subdirectory per run: the report main file and its split parts
-        # only ever land in their own directory, so the route cannot reach
-        # another run's files (cleanup removes the whole directory).
+        # One subdirectory per run keeps files isolated and cleanable together.
         run_dir = Path(report_dir) / run_id
         html_path = run_dir / f"{run_id}.html"
         try:
             run_dir.mkdir(parents=True, exist_ok=True)
             report_note = write_html(reports[0], str(html_path), only_failures,
                                      max_sections=cfg.max_report_sections)
+            parts = _report_files(html_path)[1:]
+            report_parts = 1 + len(parts)
+            report_part_names = [html_path.name] + [part.name for part in parts]
+            if parts:
+                # Split parts cross-link by relative name; also ship one zip.
+                _write_report_zip(run_dir / f"{run_id}.zip",
+                                  [html_path] + parts)
         except OSError:
             html_path = None
             # Every file of this run lives in its own subdirectory — drop the
@@ -683,8 +701,25 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
         elapsed_ms=int((time.monotonic() - started) * 1000),
         report_note=report_note,
     )
+    if html_path is not None:
+        payload["report_parts"] = report_parts
+        urls = [f"/api/runs/{run_id}/{name}" for name in report_part_names]
+        if urls:
+            urls[0] = f"/api/runs/{run_id}/report.html"
+        payload["report_page_urls"] = urls
+        if report_parts > 1:
+            payload["report_zip_url"] = f"/api/runs/{run_id}/report.zip"
     return RunOutcome(run_id=run_id, created_at=time.time(), project_id=project.id,
                       trace_name=display_name, payload=payload, html_path=html_path)
+
+
+def _write_report_zip(zip_path: Path, files: list[Path]) -> None:
+    """Bundle the report main file and its split parts into one zip archive."""
+    tmp = zip_path.with_name(zip_path.name + ".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for path in files:
+            bundle.write(path, arcname=path.name)
+    tmp.replace(zip_path)
 
 
 # ---------------------------------------------------------------------------
@@ -692,15 +727,13 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
 # ---------------------------------------------------------------------------
 
 def _report_files(html_path: Path) -> list[Path]:
-    """Report main file + split parts (``<stem>_p2.html``…), for deletion.
-
-    Split parts follow a naming convention (see
-    ``crc_checker.report.html._split_part_path``); the regex matches it
-    exactly so a run whose name happens to contain ``_p`` is not hit.
-    """
-    pattern = re.compile(rf"{re.escape(html_path.stem)}_p\d+\.html$")
-    return [html_path] + [p for p in html_path.parent.glob(f"{html_path.stem}_p*.html")
-                          if pattern.search(p.name)]
+    """Report main file + split parts (``<stem>_p2.html``…) for deletion."""
+    pattern = re.compile(rf"{re.escape(html_path.stem)}_p(\d+)\.html$")
+    parts = sorted(
+        (int(m.group(1)), p)
+        for p in html_path.parent.glob(f"{html_path.stem}_p*.html")
+        if (m := pattern.search(p.name)))
+    return [html_path] + [p for _, p in parts]
 
 
 def _outcome_summary(outcome: "RunOutcome") -> dict:
@@ -860,19 +893,15 @@ class RunStore:
         }
 
     def acquire_report(self, run_id: str, filename: str) -> ReportLease | None:
-        """Resolve and lease a report atomically, returning ``None`` if absent.
-
-        ``filename`` is ``report``/the report stem or a split-part stem such
-        as ``<run_id>_p2``. The lease prevents eviction from deleting any part
-        of the response while Starlette is streaming it.
-        """
+        """Lease a report or split part atomically; ``None`` if absent."""
         with self._lock:
             outcome = self._runs.get(run_id)
             if outcome is None or not outcome.html_path:
                 return None
 
             path = outcome.html_path
-            label = f"crc_report_{run_id}.html"
+            # Match the download filename to the file for same-folder page links.
+            label = path.name
             if filename not in ("report", path.stem):
                 match = re.fullmatch(rf"{re.escape(run_id)}_p(\d+)", filename)
                 if match is None:
@@ -884,7 +913,7 @@ class RunStore:
                     # not a server error.
                     return None
                 path = path.with_name(f"{run_id}_p{part_no}.html")
-                label = f"crc_report_{run_id}_p{part_no}.html"
+                label = path.name
 
             if not path.is_file():
                 return None
@@ -892,6 +921,20 @@ class RunStore:
             outcome_key = id(outcome)
             self._active_leases[outcome_key] = self._active_leases.get(outcome_key, 0) + 1
             return ReportLease(self, outcome, path, label)
+
+    def acquire_report_zip(self, run_id: str) -> ReportLease | None:
+        """Lease the prebuilt zip bundle of a run's report (main + parts)."""
+        with self._lock:
+            outcome = self._runs.get(run_id)
+            if outcome is None or not outcome.html_path:
+                return None
+            path = outcome.html_path.parent / f"{run_id}.zip"
+            if not path.is_file():
+                return None
+            outcome.last_access = time.time()
+            outcome_key = id(outcome)
+            self._active_leases[outcome_key] = self._active_leases.get(outcome_key, 0) + 1
+            return ReportLease(self, outcome, path, f"crc_report_{run_id}.zip")
 
     def release_report(self, outcome: RunOutcome) -> None:
         """Public report-lease release entry point."""

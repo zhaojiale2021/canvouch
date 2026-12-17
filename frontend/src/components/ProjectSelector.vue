@@ -44,12 +44,38 @@
     </div>
     <div v-else-if="!projects.length && !loadError" class="empty-projects">
       <span class="muted"
-        >服务端没有扫描到项目。可以直接上传 DBC 和 trace 手动校验。</span
+        >服务端没有扫描到项目。可复制下方提示词，让 Agent 在 projects/
+        下生成项目配置。</span
       >
-      <el-button size="small" type="primary" plain @click="$emit('manual')">
-        切到手动上传
-      </el-button>
     </div>
+
+    <div class="agent-prompt-row">
+      <el-button size="small" plain @click="promptVisible = true">
+        复制 Agent 生成项目配置提示词
+      </el-button>
+      <span class="muted"
+        >把需求交给 Agent：在 projects/ 下生成 config.json + DBC/trace</span
+      >
+    </div>
+
+    <el-dialog
+      v-model="promptVisible"
+      title="项目配置提示词（复制给 Agent）"
+      width="760px"
+      append-to-body
+    >
+      <el-input
+        :model-value="agentPrompt"
+        type="textarea"
+        :rows="16"
+        readonly
+        class="prompt-text mono"
+      />
+      <template #footer>
+        <el-button @click="promptVisible = false">关闭</el-button>
+        <el-button type="primary" @click="copyPrompt">复制提示词</el-button>
+      </template>
+    </el-dialog>
 
     <div v-if="project" class="project-detail">
       <div class="detail-row">
@@ -81,6 +107,9 @@
 </template>
 
 <script setup>
+import { ref } from 'vue'
+import { ElMessage } from 'element-plus'
+
 defineProps({
   projectId: { type: String, default: '' },
   projects: { type: Array, default: () => [] },
@@ -92,7 +121,30 @@ defineProps({
   running: { type: Boolean, default: false },
 })
 
-defineEmits(['update:projectId', 'manual', 'sample'])
+defineEmits(['update:projectId', 'sample'])
+
+const promptVisible = ref(false)
+
+const agentPrompt = `请为下面的 CAN 数据创建 CanVouch 项目配置：
+
+- DBC 文件：<粘贴 DBC 文件路径>
+- trace 文件：<粘贴 trace 文件路径>
+- DataID 文件（可选）：<粘贴 xlsx / json 路径>
+
+请在 projects/<项目名>/ 下生成 config.json，并把 DBC、trace（以及可选 DataID）放在该项目的 dbc/、trace/ 目录中。要求：
+1. 先运行 canvouch inspect 查看 DBC 的保护信号，能用 DBC 注释自动识别的优先用 auto_classify。
+2. 按实际布局配置 crc.preset / crc.overrides、range / crc.range_overrides、E2E profile（crc.message_profiles / crc.profiles）、dataid / crc.dataid_lists；不要凭 CRC 宽度猜未知 profile。
+3. config.json 里的路径都相对于 config.json，并写清需要人工确认的假设。
+4. 用 canvouch validate-config -c <config>、canvouch explain -c <config> 和 canvouch run -c <config> -v（必要时加 --min-signal-coverage 100）验证，汇报最终的运行命令与结果。`
+
+async function copyPrompt() {
+  try {
+    await navigator.clipboard.writeText(agentPrompt)
+    ElMessage.success('已复制提示词，可直接粘贴给 Agent。')
+  } catch {
+    ElMessage.warning('复制失败，请手动选择提示词文本复制。')
+  }
+}
 
 function projectLabel(item) {
   return `${item.oem.toUpperCase()} / ${item.model}`
@@ -123,6 +175,16 @@ function projectLabel(item) {
   width: 420px;
   max-width: 100%;
   margin-top: 8px;
+}
+.agent-prompt-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.prompt-text {
+  width: 100%;
 }
 .empty-projects {
   display: flex;

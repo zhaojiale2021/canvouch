@@ -667,6 +667,21 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
             raise HTTPException(404, "运行记录不存在或已过期,请重新校验")
         return comparison
 
+    @api.get("/api/runs/{run_id}/report.zip")
+    def run_report_zip(run_id: str) -> FileResponse:
+        """Download the report (main file + split parts) as one zip archive."""
+        lease = run_store.acquire_report_zip(run_id)
+        if lease is None:
+            raise HTTPException(404, "报告不存在或已过期,请重新校验")
+        try:
+            return FileResponse(
+                str(lease.path), media_type="application/zip",
+                filename=lease.download_name,
+                background=BackgroundTask(lease.release))
+        except Exception:
+            lease.release()
+            raise
+
     @api.get("/api/runs/{run_id}/{filename}.html")
     def run_report(run_id: str, filename: str) -> FileResponse:
         """Download a report or split part while protecting it from eviction."""

@@ -305,7 +305,8 @@ cli.add_command(protect_cmd)
               type=click.Choice(["signal", "frame"]), show_default=True,
               help="Table aggregation when --show-all is not set")
 @click.option("--max-report-sections", type=int, default=None,
-              help="HTML report frame-section cap (0 = unlimited, default 30000)")
+              help="Frame sections per internal page of the single HTML report "
+                   "(0 = all on one page, default 1000); never truncated")
 @click.option("--max-frames", type=click.IntRange(min=0),
               default=DEFAULT_MAX_FRAMES,
               help="Maximum frames to process (0 = unlimited, default 6000)")
