@@ -85,6 +85,7 @@ describe('App async verification', () => {
     expect(wrapper.text()).toContain('项目校验')
     expect(wrapper.text()).toContain('E2E 实验室')
     expect(wrapper.text()).not.toContain('手动上传 DBC')
+    expect(wrapper.find('.brand-logo').attributes('src')).toBeTruthy()
     wrapper.unmount()
   })
 
