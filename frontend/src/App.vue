@@ -2,10 +2,13 @@
   <div class="page">
     <header class="topbar">
       <div class="brand">
-        <h1>CanVouch</h1>
-        <span class="subtitle"
-          >DBC 感知的 CRC / Rolling Counter / E2E 保护校验（网页版）</span
-        >
+        <img class="brand-logo" :src="logoUrl" alt="" width="32" height="32" />
+        <div class="brand-copy">
+          <h1>CanVouch</h1>
+          <span class="subtitle"
+            >DBC 感知的 CRC / Rolling Counter / E2E 保护校验（网页版）</span
+          >
+        </div>
       </div>
       <VersionPanel />
     </header>
@@ -228,6 +231,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import logoUrl from './assets/canvouch-logo.svg'
 import VersionPanel from './components/VersionPanel.vue'
 import ResultPanel from './components/ResultPanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
@@ -408,12 +412,27 @@ onMounted(() => {
 }
 .brand {
   display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand-logo {
+  display: block;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+}
+.brand-copy {
+  display: flex;
   align-items: baseline;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 .brand h1 {
   margin: 0;
   font-size: 18px;
+  line-height: 1.2;
 }
 .subtitle {
   color: var(--el-text-color-secondary);
@@ -481,8 +500,10 @@ onMounted(() => {
   }
   .brand {
     align-items: flex-start;
+  }
+  .brand-copy {
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
   }
   .content {
     padding: 14px 12px 32px;
