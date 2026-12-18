@@ -243,6 +243,66 @@ describe('ResultPanel', () => {
     wrapper.unmount()
   })
 
+  it('无异常的 RC 信号默认隐藏,打开开关后才展示', async () => {
+    const failing = {
+      frame_id: 0x421,
+      frame_id_hex: '0x421',
+      frame_name: 'FrameB',
+      channel: 1,
+      signal: 'RC_FAIL',
+      points: [
+        [1, 0, 0, ''],
+        [2, 1, 1, 'STALE'],
+      ],
+      t0: 1,
+      tspan: 1,
+      bit_max: 3,
+      max_valid: 2,
+      samples: 2,
+      errors: 1,
+      episodes: 1,
+    }
+    const clean = {
+      frame_id: 0x422,
+      frame_id_hex: '0x422',
+      frame_name: 'FrameC',
+      channel: 1,
+      signal: 'RC_CLEAN',
+      points: [
+        [1, 0, 0, ''],
+        [2, 1, 0, ''],
+      ],
+      t0: 1,
+      tspan: 1,
+      bit_max: 3,
+      max_valid: 2,
+      samples: 2,
+      errors: 0,
+      episodes: 0,
+    }
+    const wrapper = mountPanel(
+      makeResult({ report: { rc_trends: [clean, failing] } }),
+    )
+    const head = wrapper.find('.trend-section-head')
+    expect(head.text()).toContain('2 个信号 · 异常 1 个 / 1 段 (1 帧)')
+    expect(head.text()).toContain('另有 1 个无异常')
+    expect(head.find('.el-switch').exists()).toBe(true)
+
+    // 默认只显示异常信号;开启「含无异常信号」后才显示无异常信号。
+    await head.find('button').trigger('click')
+    let cards = wrapper.findAll('.trend-card')
+    expect(cards).toHaveLength(1)
+    expect(cards[0].text()).toContain('RC_FAIL')
+    expect(wrapper.find('.trend-alt').text()).not.toContain('RC_CLEAN')
+
+    await head.find('.el-switch input').setValue(true)
+    cards = wrapper.findAll('.trend-card')
+    expect(cards).toHaveLength(2)
+    expect(cards.map((card) => card.text()).join(' ')).toContain('RC_CLEAN')
+    expect(wrapper.find('.trend-alt').text()).toContain('2 个信号')
+    wrapper.unmount()
+  })
+
   it('明细被后端体积上限省略时仍渲染汇总,而不是整块空白', () => {
     // 141k 帧的 trace 会让 job result 超过 8MB,后端保留汇总、丢掉 failures/frames。
     // 模板曾直接访问 report.failures.length,导致整个结果面板渲染异常。

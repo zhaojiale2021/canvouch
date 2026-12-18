@@ -79,18 +79,41 @@ def minmax_decimate(points: list, max_points: int) -> list:
     return out
 
 
+def _select_fail_indices(points: list, max_points: int) -> list[int]:
+    """Failing frame indices; keeps episode transition endpoints when thinned."""
+    fail = [index for index, point in enumerate(points) if not point[2]]
+    if len(fail) <= max_points:
+        return fail
+    runs: list[list[int]] = []
+    for index in fail:
+        if runs and runs[-1][1] == index - 1:
+            runs[-1][1] = index
+        else:
+            runs.append([index, index])
+    pinned = {run[0] for run in runs} | {run[1] for run in runs}
+    if len(pinned) >= max_points:
+        ordered = sorted(pinned)
+        step = len(ordered) / max_points
+        return [ordered[int(i * step)] for i in range(max_points)]
+    interior = [index for index in fail if index not in pinned]
+    budget = max_points - len(pinned)
+    if interior and budget > 0:
+        step = len(interior) / budget
+        pinned.update(interior[int(i * step)] for i in range(budget))
+    return sorted(pinned)
+
+
 def split_trend_points(points: list) -> tuple[list, list]:
     """Pass/fail split of RC series points + thinning of enormous error sets.
 
     Pass points are min/max-decimated by the caller (keeps the sawtooth
-    envelope); error points are always drawn, uniformly thinned only when
-    enormous. Shared by the HTML SVG chart and the results-view serialiser.
+    envelope); error points are always drawn, thinned only when enormous while
+    keeping each failure episode's first and last frame. Shared by the HTML
+    SVG chart and the results-view serialiser.
     """
     pass_pts = [(t, v) for t, v, ok, _ in points if ok]
-    fail_pts = [(t, v, cat) for t, v, ok, cat in points if not ok]
-    if len(fail_pts) > RC_MAX_ERROR_DOTS:
-        thin = len(fail_pts) / RC_MAX_ERROR_DOTS
-        fail_pts = [fail_pts[int(i * thin)] for i in range(RC_MAX_ERROR_DOTS)]
+    fail_idx = _select_fail_indices(points, RC_MAX_ERROR_DOTS)
+    fail_pts = [(points[i][0], points[i][1], points[i][3]) for i in fail_idx]
     return pass_pts, fail_pts
 
 
@@ -200,7 +223,11 @@ def _channel_number(value) -> int:
 
 
 def _rc_gap_limit(points: list) -> float:
-    """Sample interval above which a hold is a missing-frame gap."""
+    """Sample interval above which a hold is a missing-frame gap.
+
+    Must run on the complete series: measuring deltas between decimated plot
+    points turns ordinary spacing into hundreds of false gaps.
+    """
     deltas = sorted(
         points[i + 1][0] - points[i][0]
         for i in range(len(points) - 1)
@@ -210,6 +237,134 @@ def _rc_gap_limit(points: list) -> float:
     # Lower median: a single huge gap must not raise the threshold itself.
     median = deltas[(len(deltas) - 1) // 2]
     return max(median * RC_GAP_FACTOR, 1e-9)
+
+
+def rc_gap_indices(points: list) -> set[int]:
+    """Indices ``i`` where frame ``i + 1`` follows a missing-frame gap."""
+    limit = _rc_gap_limit(points)
+    return {
+        i for i in range(len(points) - 1)
+        if points[i + 1][0] - points[i][0] > limit
+    }
+
+
+def rc_trend_geometry(points: list) -> dict:
+    """Full-series gap and failure geometry shared by HTML and web charts.
+
+    * ``gaps``: ``(start_t, end_t, hold_value)`` missing-frame intervals.
+    * ``fail_steps``: ``(start_t, value, end_t)`` per failing frame, clipped
+      at gaps so a red hold never paints over an empty interval.
+    * ``error_bands``: merged ``(start_t, end_t)`` failure episodes, computed
+      from the complete series before any pass-point decimation.
+    """
+    gap_limit = _rc_gap_limit(points)
+    gaps = [
+        (prev[0], cur[0], prev[1])
+        for prev, cur in zip(points, points[1:])
+        if cur[0] - prev[0] > gap_limit
+    ]
+    fail_spans: list[tuple[float, float, float]] = []
+    error_bands: list[tuple[float, float]] = []
+    band_start = band_end = None
+    prev_fail = None
+    for index, point in enumerate(points):
+        t, value = point[0], point[1]
+        if point[2]:
+            prev_fail = None
+            continue
+        end_t = t
+        if index + 1 < len(points):
+            next_t = points[index + 1][0]
+            if next_t - t <= gap_limit:
+                end_t = next_t
+        if end_t > t:
+            fail_spans.append((t, value, end_t))
+        if prev_fail == index - 1 and band_end == t:
+            band_end = end_t
+        else:
+            if band_start is not None:
+                error_bands.append((band_start, band_end))
+            band_start, band_end = t, end_t
+        prev_fail = index
+    if band_start is not None:
+        error_bands.append((band_start, band_end))
+    return {"gaps": gaps, "fail_steps": fail_spans,
+            "error_bands": error_bands}
+
+
+def _pass_blocks(points: list, gap_indices: set[int]) -> list[tuple[int, int]]:
+    """Inclusive ``(start, end)`` ranges of passing runs split at events."""
+    blocks: list[tuple[int, int]] = []
+    start = None
+    last = len(points) - 1
+    for index, point in enumerate(points):
+        if not point[2]:
+            start = None
+            continue
+        if start is None:
+            start = index
+        if (index == last or not points[index + 1][2]
+                or index in gap_indices):
+            blocks.append((start, index))
+            start = None
+    return blocks
+
+
+def _decimate_block(points: list, block: tuple[int, int], budget: int) -> list[int]:
+    """Indices of one pass block; endpoints stay, the interior is decimated."""
+    start, end = block
+    count = end - start + 1
+    if count <= budget:
+        return list(range(start, end + 1))
+    if budget <= 2:
+        return [start, end] if end != start else [start]
+    inner = [(points[i][0], points[i][1], i) for i in range(start + 1, end)]
+    picked = minmax_decimate(inner, budget - 2)
+    return [start] + [point[2] for point in picked] + [end]
+
+
+def _pass_budget(blocks: list[tuple[int, int]], pass_total: int,
+                 fail_count: int, max_points: int) -> int:
+    """Point budget for pass blocks, never below pinning two endpoints each."""
+    pass_budget = min(max(max_points - fail_count, 2 * len(blocks)), pass_total)
+    min_budget = sum(min(end - start + 1, 2) for start, end in blocks)
+    return max(pass_budget, min_budget)
+
+
+def rc_drawn_indices(points: list, max_points: int = RC_MAX_POINTS,
+                     max_fail_points: int = RC_MAX_ERROR_DOTS) -> list[int]:
+    """Original indices kept as the drawn step line and hover envelope.
+
+    Pass points are min/max-decimated per block, but block endpoints (failure
+    transitions and gap edges) and gap boundary frames are pinned so thinning
+    can never invent or erase an event.
+    """
+    if not points:
+        return []
+    gap_indices = rc_gap_indices(points)
+    fail_indices = _select_fail_indices(points, max_fail_points)
+    blocks = _pass_blocks(points, gap_indices)
+    pass_total = sum(end - start + 1 for start, end in blocks)
+    selected = set(fail_indices)
+    for index in gap_indices:
+        selected.add(index)
+        selected.add(index + 1)
+    if blocks and pass_total:
+        budget = _pass_budget(blocks, pass_total, len(fail_indices), max_points)
+        for start, end in blocks:
+            count = end - start + 1
+            share = min(count, max(round(budget * count / pass_total), min(count, 2)))
+            selected.update(_decimate_block(points, (start, end), share))
+    return sorted(selected, key=lambda i: (points[i][0], i))
+
+
+def rc_drawn_series(points: list) -> list[tuple]:
+    """Decimated plotting series ``(t, v, ok, category)`` in time order."""
+    return [
+        (points[i][0], points[i][1], points[i][2],
+         points[i][3] if len(points[i]) > 3 else "")
+        for i in rc_drawn_indices(points)
+    ]
 
 
 def _step_path_d(segment: list, x_of, y_of) -> str:
@@ -225,58 +380,52 @@ def _step_path_d(segment: list, x_of, y_of) -> str:
     return " ".join(parts)
 
 
-def _rc_step_geometry(drawn: list, x_of, y_of) -> tuple:
-    """Step subpaths, gap holds, failing steps and error bands."""
-    gap_limit = _rc_gap_limit(drawn)
+def _rc_step_paths(drawn: list, gap_pairs: set[tuple[int, int]],
+                   x_of, y_of) -> list[str]:
+    """Step subpaths, split at the full-series gap boundaries."""
+    if not drawn:
+        return []
     segments = [[drawn[0]]]
-    gaps = []
     for prev, cur in zip(drawn, drawn[1:]):
-        if cur[0] - prev[0] > gap_limit:
-            gaps.append((prev[0], cur[0], prev[1]))
+        if (prev[3], cur[3]) in gap_pairs:
             segments.append([cur])
         else:
             segments[-1].append(cur)
-    step_paths = [_step_path_d(seg, x_of, y_of) for seg in segments]
+    return [_step_path_d(segment, x_of, y_of) for segment in segments]
 
-    fail_spans = []
-    for index, point in enumerate(drawn):
-        if point[2]:
-            continue
-        end_t = drawn[index + 1][0] if index + 1 < len(drawn) else point[0]
-        if end_t > point[0]:
-            fail_spans.append((point[0], point[1], end_t))
 
-    error_bands = []
-    index = 0
-    while index < len(drawn):
-        if drawn[index][2]:
-            index += 1
-            continue
-        start = index
-        while index + 1 < len(drawn) and not drawn[index + 1][2]:
-            index += 1
-        end_t = (drawn[index + 1][0] if index + 1 < len(drawn)
-                 else drawn[index][0])
-        error_bands.append((drawn[start][0], end_t))
-        index += 1
-    return step_paths, gaps, fail_spans, error_bands
+def _format_time_tick(value: float, step: float) -> str:
+    """X tick label as the actual timestamp (epoch values keep sub-second digits)."""
+    decimals = _tick_decimals(step)
+    if abs(value) >= 1e5:
+        decimals = max(decimals, 3 if step < 1 else 0)
+    return f"{value:.{decimals}f}"
 
 
 def _rc_x_ticks_html(t0: float, span: float, x_of) -> str:
-    """X gridlines and relative-time tick labels."""
+    """X gridlines and tick labels at the actual trace timestamps."""
     x_ticks = []
     x_step = _nice_step(span, 6)
-    x_dec = _tick_decimals(x_step)
-    count = int(span / x_step)
-    for i in range(count + 1):
-        t_rel = i * x_step
-        tick_x = x_of(t0 + t_rel)
-        anchor = "start" if i == 0 else ("end" if i == count else "middle")
+    end_t = t0 + span
+    first = math.ceil((t0 - 1e-9) / x_step) * x_step
+    values = []
+    for index in range(64):
+        tick_t = first + index * x_step
+        if tick_t > end_t + 1e-9:
+            break
+        values.append(tick_t)
+    if not values:
+        values = [t0]
+    last = len(values) - 1
+    for index, tick_t in enumerate(values):
+        tick_x = x_of(tick_t)
+        anchor = "start" if index == 0 else ("end" if index == last else "middle")
+        label = _format_time_tick(tick_t, x_step)
         x_ticks.append(
             f'<line class="rc-grid" x1="{tick_x:.1f}" y1="{RC_Y1}" '
             f'x2="{tick_x:.1f}" y2="{RC_Y0}"/>'
             f'<text class="rc-tick" x="{tick_x:.1f}" y="{RC_Y0 + 14}" '
-            f'text-anchor="{anchor}">{t_rel:.{x_dec}f}</text>')
+            f'text-anchor="{anchor}">{label}</text>')
     return "".join(x_ticks)
 
 
@@ -342,12 +491,18 @@ def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
     def y_of(v: float) -> float:
         return RC_Y0 - (v / y_top) * (RC_Y0 - RC_Y1)
 
-    pass_pts, fail_pts = split_trend_points(points)
-    drawn = sorted(
-        [(t, v, True) for t, v in minmax_decimate(pass_pts, RC_MAX_POINTS)]
-        + [(t, v, False) for t, v, _ in fail_pts], key=lambda p: p[0])
-    step_paths, gaps, fail_spans, error_bands = _rc_step_geometry(
-        drawn, x_of, y_of)
+    gap_indices = rc_gap_indices(points)
+    geometry = rc_trend_geometry(points)
+    gaps = geometry["gaps"]
+    fail_spans = geometry["fail_steps"]
+    error_bands = geometry["error_bands"]
+    drawn = [
+        (points[i][0], points[i][1], points[i][2], i)
+        for i in rc_drawn_indices(points)
+    ]
+    gap_pairs = {(i, i + 1) for i in gap_indices}
+    step_paths = _rc_step_paths(drawn, gap_pairs, x_of, y_of)
+    _, fail_pts = split_trend_points(points)
     x_ticks = _rc_x_ticks_html(t0, span, x_of)
     y_ticks = _rc_y_ticks_html(y_top, y_of)
 
@@ -396,12 +551,12 @@ def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
         sample_html = "".join(
             f'<circle class="rc-sample-dot" cx="{x_of(t):.1f}" '
             f'cy="{y_of(v):.1f}" r="2.6"/>'
-            for t, v, ok in drawn if ok)
+            for t, v, ok, _ in drawn if ok)
     dots = _rc_error_dots_html(fail_pts, x_of, y_of, signal_name)
     # Hidden polyline of the drawn samples: the hover script binary-searches it
     # without parsing the step path's H/V commands.
     data_pts = " ".join(
-        f"{x_of(t):.2f},{y_of(v):.2f}" for t, v, _ in drawn)
+        f"{x_of(t):.2f},{y_of(v):.2f}" for t, v, _, _ in drawn)
 
     sig = escape(signal_name) if signal_name else ""
     sig_attr = f' data-sig="{sig}"' if sig else ""
@@ -448,6 +603,7 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
     entries.sort(key=lambda e: (-e[3], e[0], e[1]))
 
     cards = []
+    clean_count = 0
     for fid, sig, ch_lists, _total_errors in entries:
         for ch, points in sorted(ch_lists):
             fname = report.get_frame_name(fid, ch)
@@ -467,10 +623,14 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
                 continue
             episodes = count_rc_episodes(points)
             samples = len(points)
-            # Charts with errors start expanded; clean ones stay collapsed
+            if not errors:
+                clean_count += 1
+            # Charts with errors start expanded; clean ones stay collapsed and
+            # are hidden by default (toggle in the section header).
             collapsed = "" if errors else " collapsed"
+            clean_class = "" if errors else " clean-signal"
             cards.append(f"""
-    <div class="rc-chart-card{collapsed}">
+    <div class="rc-chart-card{collapsed}{clean_class}">
       <div class="rc-chart-header" role="button" tabindex="0"
            aria-expanded="{'false' if collapsed else 'true'}"
            onclick="toggleFrame(this)" onkeydown="activateOnKey(event)">
@@ -485,21 +645,32 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
       <div class="rc-chart-body">
         {svg}
         <div class="rc-readout"></div>
-        <div class="rc-chart-note">t0 = {points[0][0]:.6f}s · span {span:.6f}s
+        <div class="rc-chart-note">t = {points[0][0]:.6f}s ~ {points[-1][0]:.6f}s
+          · 跨度 {span:.6f}s · 横轴为实际时间戳
           · 阶梯线保持至下一帧 · 圆点 = 每帧采样 · 红色 = 异常帧 · 虚线 = 无帧间隔</div>
       </div>
     </div>""")
 
     if not cards:
         return ""
+    head_actions = []
+    if clean_count:
+        head_actions.append(
+            f'<button id="rcCleanToggle" class="rc-toggle" type="button" '
+            f'aria-pressed="false" data-clean-count="{clean_count}" '
+            f'onclick="toggleCleanRcCharts()">'
+            f'显示无异常信号 ({clean_count})</button>')
+    head_actions.append(
+        '<button id="rcChartsToggle" class="rc-toggle" type="button" '
+        'aria-pressed="false" onclick="toggleRcCharts()">查看趋势图</button>')
+    body_class = "rc-charts-body hide-clean" if clean_count else "rc-charts-body"
     return (f'<div class="rc-charts">'
             f'<div class="rc-charts-head">'
             f'<h2>Rolling Counter 趋势</h2>'
             f'<span class="rc-charts-hint">阶梯线：按帧跳变 · '
-            f'异常按帧标红</span>'
-            f'<button id="rcChartsToggle" class="rc-toggle" type="button" '
-            f'aria-pressed="false" onclick="toggleRcCharts()">查看趋势图</button>'
+            f'异常按帧标红 · 横轴为实际时间戳</span>'
+            f'<span class="rc-head-actions">{"".join(head_actions)}</span>'
             f'</div>'
-            f'<div class="rc-charts-body" id="rcChartsBody" '
+            f'<div class="{body_class}" id="rcChartsBody" '
             f'style="display:none">{"".join(cards)}</div>'
             f'</div>')

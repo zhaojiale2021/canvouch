@@ -7,8 +7,8 @@
             class="brand-logo"
             :src="logoUrl"
             alt=""
-            width="36"
-            height="36"
+            width="34"
+            height="34"
           />
           <div class="brand-copy">
             <h1>CanVouch</h1>
@@ -17,7 +17,10 @@
             >
           </div>
         </div>
-        <VersionPanel />
+        <div class="topbar-actions">
+          <ThemeToggle />
+          <VersionPanel />
+        </div>
       </div>
     </header>
 
@@ -61,13 +64,27 @@
             :load-error="loadError"
             :running="running"
             @sample="runSample"
+            @refresh="refreshProjects"
           />
 
           <!-- 2. trace -->
           <el-card class="block" shadow="never">
             <template #header>
               <div class="card-head">
-                <span class="step">2</span>
+                <svg
+                  class="section-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v2.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V15"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
                 <span>上传 trace</span>
                 <span class="muted"
                   >BLF / ASC / MF4 / MDF / TRC / CSV，上限
@@ -89,7 +106,7 @@
             >
               <div class="upload-box">
                 <span class="upload-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
                     <path
                       d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"
                       stroke="currentColor"
@@ -110,7 +127,7 @@
                 </div>
               </div>
               <template #tip>
-                <div class="muted">
+                <div class="muted upload-tip">
                   文件只用于本次校验：服务端跑完即删除，仅保留生成的报告。
                   <template v-if="limits.maxRequestMb"
                     >单次请求总大小上限 {{ limits.maxRequestMb }}MB。</template
@@ -124,7 +141,33 @@
           <el-card class="block" shadow="never">
             <template #header>
               <div class="card-head">
-                <span class="step">3</span>
+                <svg
+                  class="section-icon"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4 7h10m4 0h2M4 17h4m4 0h8M4 12h16"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                  />
+                  <circle
+                    cx="16"
+                    cy="7"
+                    r="2"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                  />
+                  <circle
+                    cx="10"
+                    cy="17"
+                    r="2"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                  />
+                </svg>
                 <span>校验选项</span>
               </div>
             </template>
@@ -223,27 +266,41 @@
             @close="runError = ''"
           />
 
-          <el-card
+          <section
             v-if="result"
             id="result-panel"
             ref="resultPanel"
-            class="block"
-            shadow="never"
+            class="block result-section"
             tabindex="-1"
             aria-live="polite"
           >
-            <template #header>
-              <div class="card-head">
-                <span class="step">4</span>
-                <span>校验结果</span>
-                <span class="muted mono">
-                  {{ result.trace_name }} ·
-                  {{ result.project_id }}
-                </span>
-              </div>
-            </template>
+            <div class="result-head">
+              <svg
+                class="section-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M6 4h9l3 3v13H6z"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M9 12h6M9 16h4"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <h2>校验结果</h2>
+              <span class="muted mono">
+                {{ result.trace_name }} · {{ result.project_id }}
+              </span>
+            </div>
             <ResultPanel :result="result" />
-          </el-card>
+          </section>
 
           <HistoryPanel class="block" :refresh-key="result?.run_id || ''" />
         </el-tab-pane>
@@ -257,9 +314,17 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+} from 'vue'
 import { ElMessage } from 'element-plus'
 import logoUrl from './assets/canvouch-logo.svg'
+import ThemeToggle from './components/ThemeToggle.vue'
 import VersionPanel from './components/VersionPanel.vue'
 import ResultPanel from './components/ResultPanel.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
@@ -369,8 +434,9 @@ function reportMessage(payload) {
 function showResult(payload) {
   reportMessage(payload)
   nextTick(() => {
-    resultPanel.value?.$el?.focus?.()
-    resultPanel.value?.$el?.scrollIntoView?.({
+    const element = resultPanel.value?.$el || resultPanel.value
+    element?.focus?.()
+    element?.scrollIntoView?.({
       behavior: 'smooth',
       block: 'start',
     })
@@ -388,6 +454,21 @@ function run() {
       signal,
     }),
   )
+}
+
+async function refreshProjects() {
+  await loadProjects()
+  if (!loadError.value) {
+    ElMessage.success(`已刷新项目列表（${projects.value.length} 个项目）`)
+  }
+}
+
+// 复制新项目目录后切回浏览器即可看到:服务端每次请求都会按目录 stat
+// 签名重新扫描,前端只需重新拉取列表。
+function onWindowFocus() {
+  if (typeof document !== 'undefined' && document.hidden) return
+  if (running.value || projectLoading.value) return
+  loadProjects()
 }
 
 function runSample(traceName) {
@@ -423,6 +504,11 @@ defineExpose({ currentJobId })
 onMounted(() => {
   loadProjects()
   loadLimits()
+  window.addEventListener('focus', onWindowFocus)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', onWindowFocus)
 })
 </script>
 
@@ -435,10 +521,8 @@ onMounted(() => {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: rgba(11, 14, 21, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--cv-border);
+  background: var(--cv-ink);
+  border-bottom: 1px solid var(--cv-ink-border);
 }
 
 .topbar-inner {
@@ -460,11 +544,10 @@ onMounted(() => {
 
 .brand-logo {
   display: block;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   flex: 0 0 auto;
-  border-radius: 10px;
-  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.38);
+  border-radius: 8px;
 }
 
 .brand-copy {
@@ -477,14 +560,23 @@ onMounted(() => {
 
 .brand h1 {
   margin: 0;
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   line-height: 1.2;
+  color: var(--cv-ink-text);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .subtitle {
-  color: var(--cv-muted);
+  color: var(--cv-ink-soft);
   font-size: 12px;
 }
 
@@ -519,7 +611,7 @@ onMounted(() => {
 .main-tabs :deep(.el-tabs__active-bar) {
   height: 3px;
   border-radius: 3px 3px 0 0;
-  background: linear-gradient(90deg, #38bdf8, #4f8ff7);
+  background: var(--cv-accent);
 }
 
 .block {
@@ -534,8 +626,8 @@ onMounted(() => {
 :deep(.el-upload-dragger) {
   padding: 26px 16px;
   border: 1px dashed var(--cv-border-strong);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.015);
+  border-radius: 0;
+  background: var(--cv-surface-2);
   transition:
     border-color 0.16s ease,
     background 0.16s ease;
@@ -558,10 +650,10 @@ onMounted(() => {
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 12px;
-  color: #8fb8ff;
+  border-radius: var(--cv-radius);
+  color: var(--cv-accent);
   background: var(--cv-accent-soft);
-  border: 1px solid rgba(79, 143, 247, 0.28);
+  border: 1px solid var(--cv-accent-border);
 }
 
 .upload-text {
@@ -572,24 +664,24 @@ onMounted(() => {
 .upload-text em {
   font-style: normal;
   font-weight: 600;
-  color: #8fb8ff;
+  color: var(--cv-accent-strong);
+}
+
+.upload-tip {
+  margin-top: 8px;
 }
 
 .options {
   gap: 0;
-  border: 1px solid var(--cv-border);
-  border-radius: 12px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.012);
 }
 
 .option {
-  padding: 12px 16px;
+  padding: 12px 2px;
   min-height: 52px;
 }
 
 .option + .option {
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--cv-border);
 }
 
 .option-label {
@@ -602,23 +694,60 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 14px;
-  /* Bleed to the card edges: a sticky footer with the page background showed
-     as a white strip against the dark card and hid the rounded corners. */
+  /* Bleed to the card edges so the sticky footer sits flush with the paper
+     card and hides nothing behind a rounded corner. */
   margin: 20px -20px -20px;
   padding: 14px 20px;
   position: sticky;
   bottom: 0;
   z-index: 5;
-  background: rgba(18, 24, 36, 0.9);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  color: var(--el-text-color-primary);
-  border-top: 1px solid var(--el-border-color-lighter);
+  background: var(--cv-surface);
+  color: var(--cv-text);
+  border-top: 1px solid var(--cv-border);
   border-radius: 0 0 var(--cv-radius) var(--cv-radius);
 }
 
 .run-bar .el-button--primary {
   min-width: 132px;
+}
+
+/* The result is a flat section on the page: cards inside it stand on their
+   own instead of nesting inside another bordered container. The negative
+   side margin cancels the padding so the inner cards align with the page
+   grid while the focus outline keeps an inset. */
+.result-section {
+  margin: 0 -8px 18px;
+  padding: 6px 8px 8px;
+  outline: none;
+}
+
+.result-section:focus-visible {
+  outline: 2px solid var(--cv-accent);
+  outline-offset: 4px;
+  border-radius: var(--cv-radius-sm);
+}
+
+.result-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--cv-border-strong);
+}
+
+.result-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--cv-text);
+}
+
+.result-head .muted {
+  margin-left: auto;
 }
 
 .job-status {
@@ -627,11 +756,10 @@ onMounted(() => {
   gap: 10px;
   padding: 10px 16px;
   border: 1px solid var(--cv-border);
-  border-radius: 12px;
+  border-radius: var(--cv-radius);
   background: var(--cv-surface);
   font-size: 13px;
   color: var(--cv-text-soft);
-  box-shadow: var(--cv-shadow);
 }
 
 .job-status .status-dot {
@@ -649,13 +777,13 @@ onMounted(() => {
 
 .job-status.succeeded .status-dot {
   background: var(--cv-success);
-  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16);
+  box-shadow: 0 0 0 4px var(--cv-success-soft);
 }
 
 .job-status.failed .status-dot,
 .job-status.error .status-dot {
   background: var(--cv-danger);
-  box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.16);
+  box-shadow: 0 0 0 4px var(--cv-danger-soft);
 }
 
 .job-status.cancelled .status-dot {
@@ -701,7 +829,7 @@ onMounted(() => {
 
   .card-head .muted {
     width: 100%;
-    margin-left: 34px;
+    margin-left: 0;
   }
 
   .option-label {

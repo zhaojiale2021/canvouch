@@ -74,14 +74,11 @@
       title="仅校验 Rolling Counter：本次运行没有执行 CRC 校验。"
     />
 
-    <el-card
+    <section
       v-if="coverage && coverage.channels && coverage.channels.length"
       class="coverage-card"
-      shadow="never"
     >
-      <template #header>
-        <span>通道覆盖率</span>
-      </template>
+      <h3 class="subhead">通道覆盖率</h3>
       <div class="coverage-table-wrap">
         <table class="coverage-table">
           <thead>
@@ -135,7 +132,7 @@
           ⚠ {{ coverageWarning(warning) }}
         </div>
       </div>
-    </el-card>
+    </section>
 
     <div class="toolbar">
       <el-button
@@ -174,18 +171,28 @@
       <div class="section-head trend-section-head">
         <h3 id="rc-trends-heading">Rolling Counter 趋势</h3>
         <span class="muted">
-          {{ trends.length }} 个信号 · 异常 {{ trendEpisodeCount }} 段 ({{
-            trendErrorCount
-          }}
-          帧)
+          {{ trends.length }} 个信号 · 异常 {{ failingTrends.length }} 个 /
+          {{ trendEpisodeCount }} 段 ({{ trendErrorCount }} 帧)
+          <template v-if="cleanTrendCount"
+            >· 另有 {{ cleanTrendCount }} 个无异常</template
+          >
           <template v-if="report.rc_trends_truncated"
             >（仅显示错误最多的前 {{ trends.length }} 个信号）</template
           >
-          (横轴为相对 t0 的精确时间, 阶梯线按帧保持到下一帧, 悬浮看每帧数值)
+          (横轴为实际时间戳, 阶梯线按帧保持到下一帧, 悬浮看每帧数值,
+          拖动框选局部放大)
         </span>
+        <el-switch
+          v-if="cleanTrendCount"
+          v-model="showCleanTrends"
+          size="small"
+          active-text="含无异常信号"
+          aria-label="显示无异常信号"
+        />
         <el-button
           size="small"
           :aria-pressed="chartsVisible"
+          :disabled="!visibleTrends.length"
           @click="chartsVisible = !chartsVisible"
         >
           {{ chartsVisible ? '隐藏趋势图' : '查看趋势图' }}
@@ -196,12 +203,15 @@
         class="trend-charts"
         aria-labelledby="rc-trends-heading"
       >
-        <RcTrendChart v-for="t in trends" :key="t.key" :trend="t" />
+        <RcTrendChart v-for="t in visibleTrends" :key="t.key" :trend="t" />
+        <p v-if="!visibleTrends.length" class="muted trend-empty">
+          当前没有异常 Rolling Counter 信号；开启“含无异常信号”可查看全部趋势。
+        </p>
       </div>
-      <details class="trend-alt">
-        <summary>查看趋势数据文本（{{ trends.length }} 个信号）</summary>
+      <details v-if="visibleTrends.length" class="trend-alt">
+        <summary>查看趋势数据文本（{{ visibleTrends.length }} 个信号）</summary>
         <ul>
-          <li v-for="t in trends" :key="t.key">
+          <li v-for="t in visibleTrends" :key="t.key">
             <strong>{{ t.signal }}</strong>（{{ t.frame_id_hex }}，{{
               t.frame_name
             }}）： {{ t.samples }} 个采样点，{{ t.errors }} 帧异常、{{
@@ -454,7 +464,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { downloadReport } from '../api.js'
 import {
@@ -473,6 +483,7 @@ const props = defineProps({
 const failureSearch = ref('')
 const onlyFailingFrames = ref(false)
 const chartsVisible = ref(false)
+const showCleanTrends = ref(false)
 
 const report = computed(() => props.result?.reports?.[0] || null)
 // 后端会按结果体积上限裁剪明细(failures/frames 可能被整个省略),
@@ -521,6 +532,20 @@ const trends = computed(() =>
     ...t,
     key: `${t.frame_id}-${t.channel}-${t.signal}`,
   })),
+)
+// 正确的 RC 信号默认不展示:趋势区只列异常信号,需要时用开关展开无异常信号。
+const failingTrends = computed(() => trends.value.filter((t) => t.errors > 0))
+const cleanTrendCount = computed(
+  () => trends.value.length - failingTrends.value.length,
+)
+const visibleTrends = computed(() =>
+  showCleanTrends.value ? trends.value : failingTrends.value,
+)
+watch(
+  () => props.result,
+  () => {
+    showCleanTrends.value = false
+  },
 )
 const trendErrorCount = computed(() =>
   trends.value.reduce((sum, t) => sum + t.errors, 0),
@@ -587,16 +612,17 @@ async function openReportPage() {
 
 .coverage-card {
   margin-bottom: 18px;
+  border: 1px solid var(--cv-border);
+  border-radius: var(--cv-radius);
+  background: var(--cv-surface);
+  padding: 12px 14px 12px;
 }
 
-.coverage-card :deep(.el-card__header) {
-  padding: 12px 16px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.coverage-card :deep(.el-card__body) {
-  padding: 4px 14px 12px;
+.subhead {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--cv-text);
 }
 
 .coverage-table-wrap {
@@ -613,8 +639,8 @@ async function openReportPage() {
 .coverage-table th,
 .coverage-table td {
   text-align: left;
-  padding: 10px;
-  border-bottom: 1px solid var(--el-border-color-extra-light);
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--cv-border);
   white-space: nowrap;
   vertical-align: middle;
   color: var(--cv-text-soft);
@@ -625,7 +651,6 @@ async function openReportPage() {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.03em;
-  border-bottom-color: var(--cv-border);
 }
 
 .coverage-table tbody tr:last-child td {
@@ -633,42 +658,42 @@ async function openReportPage() {
 }
 
 .coverage-table tbody tr:hover td {
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--cv-surface-2);
 }
 
 .channel-pill {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
-  color: #8fb8ff;
-  background: var(--cv-accent-soft);
-  border: 1px solid rgba(79, 143, 247, 0.25);
+  color: var(--cv-data);
+  background: var(--cv-data-soft);
+  border: 1px solid var(--cv-data-border);
 }
 
 .ratio-pill {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
   color: var(--cv-text-soft);
-  background: rgba(148, 163, 184, 0.1);
+  background: var(--cv-surface-3);
 }
 
 .ratio-pill.full {
   color: var(--cv-success);
-  background: rgba(52, 211, 153, 0.14);
+  background: var(--cv-success-soft);
 }
 
 .ratio-pill.low {
   color: var(--cv-warning);
-  background: rgba(251, 191, 36, 0.14);
+  background: var(--cv-warning-soft);
 }
 
 .coverage-table td.cell-unverified {
@@ -685,7 +710,7 @@ async function openReportPage() {
 .coverage-warnings {
   margin-top: 8px;
   padding-top: 10px;
-  border-top: 1px solid var(--el-border-color-extra-light);
+  border-top: 1px solid var(--cv-border);
   color: var(--cv-warning);
   font-size: 12px;
   display: flex;
@@ -693,78 +718,59 @@ async function openReportPage() {
   gap: 4px;
 }
 
+/* Summary readout strip: flat cells, value-forward, no decorative chrome. */
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
-  gap: 10px;
+  gap: 8px;
   margin-bottom: 18px;
 }
 
 .card {
-  position: relative;
-  overflow: hidden;
   min-width: 0;
-  padding: 12px 14px;
-  border-radius: 12px;
+  padding: 11px 13px 12px;
+  border-radius: var(--cv-radius);
   border: 1px solid var(--cv-border);
-  background: var(--cv-surface-2);
-}
-
-.card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: transparent;
-}
-
-.card.pass {
-  border-color: rgba(52, 211, 153, 0.26);
-  background:
-    linear-gradient(90deg, rgba(52, 211, 153, 0.08), transparent 70%),
-    var(--cv-surface-2);
-}
-
-.card.pass::before {
-  background: var(--cv-success);
-}
-
-.card.fail {
-  border-color: rgba(248, 113, 113, 0.3);
-  background:
-    linear-gradient(90deg, rgba(248, 113, 113, 0.09), transparent 70%),
-    var(--cv-surface-2);
-}
-
-.card.fail::before {
-  background: var(--cv-danger);
+  background: var(--cv-surface);
 }
 
 .card .label {
   font-size: 11px;
+  font-weight: 600;
   color: var(--cv-muted);
   letter-spacing: 0.04em;
 }
 
 .card .value {
-  font-size: 22px;
-  font-weight: 650;
-  line-height: 1.2;
+  font-family: var(--font-mono);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
   margin-top: 4px;
   font-variant-numeric: tabular-nums;
+  color: var(--cv-text);
 }
 
 .card .sub {
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--cv-muted);
   margin-top: 2px;
   font-variant-numeric: tabular-nums;
 }
 
+.card.pass {
+  border-color: var(--cv-success-border);
+  background: var(--cv-success-soft);
+}
+
 .card.pass .value {
   color: var(--cv-success);
+}
+
+.card.fail {
+  border-color: var(--cv-danger-border);
+  background: var(--cv-danger-soft);
 }
 
 .card.fail .value {
@@ -787,9 +793,9 @@ async function openReportPage() {
 .setup {
   margin-bottom: 18px;
   border: 1px solid var(--cv-border);
-  border-radius: 10px;
+  border-radius: var(--cv-radius);
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.012);
+  background: var(--cv-surface);
 }
 
 .setup :deep(.el-collapse-item__header) {
@@ -894,6 +900,7 @@ async function openReportPage() {
   font-size: 15px;
   font-weight: 650;
   letter-spacing: 0.01em;
+  color: var(--cv-text);
 }
 
 .search {
@@ -907,15 +914,15 @@ async function openReportPage() {
 
 .table {
   width: 100%;
-  --el-table-bg-color: transparent;
-  --el-table-tr-bg-color: transparent;
-  --el-table-header-bg-color: rgba(255, 255, 255, 0.025);
-  --el-table-row-hover-bg-color: rgba(79, 143, 247, 0.07);
-  --el-table-border-color: var(--el-border-color-extra-light);
+  --el-table-bg-color: var(--cv-surface);
+  --el-table-tr-bg-color: var(--cv-surface);
+  --el-table-header-bg-color: var(--cv-surface-2);
+  --el-table-row-hover-bg-color: var(--cv-row-hover);
+  --el-table-border-color: var(--cv-border);
   --el-table-header-text-color: var(--cv-muted);
   --el-table-text-color: var(--cv-text-soft);
   border: 1px solid var(--cv-border);
-  border-radius: 10px;
+  border-radius: var(--cv-radius);
   overflow: hidden;
 }
 
@@ -970,12 +977,16 @@ async function openReportPage() {
   margin-left: auto;
 }
 
+.trend-empty {
+  margin: 4px 0 10px;
+}
+
 .trend-alt {
   margin: 8px 0 16px;
   padding: 10px 12px;
   border: 1px solid var(--cv-border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.012);
+  border-radius: var(--cv-radius);
+  background: var(--cv-surface);
   color: var(--cv-muted);
   font-size: 12px;
 }

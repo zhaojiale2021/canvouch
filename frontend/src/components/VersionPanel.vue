@@ -172,18 +172,18 @@ onMounted(load)
 
 <style scoped>
 .version-panel :deep(.el-button) {
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04);
-  border-color: var(--cv-border);
-  color: var(--cv-text-soft);
+  border-radius: var(--cv-radius-sm);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #e6eeeb;
   font-family: var(--font-mono);
   font-size: 12px;
 }
 
 .version-panel :deep(.el-button:hover) {
-  color: var(--cv-text);
-  border-color: var(--cv-border-strong);
-  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.38);
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .version-alert {

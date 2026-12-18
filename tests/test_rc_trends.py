@@ -22,9 +22,11 @@ from crc_checker.protect.checksum import CRCVerifier
 from crc_checker.protect.rolling_counter import RollingCounterVerifier
 from crc_checker.report.html import write_html
 from crc_checker.report.trends import (RC_X0, RC_X1, _render_rc_chart,
-                                       count_rc_episodes, format_rate)
+                                       count_rc_episodes, format_rate,
+                                       rc_drawn_indices, rc_trend_geometry)
 from crc_checker.trace.models import CanFrame
 from crc_checker.verify.engine import VerifyEngine
+from crc_checker.verify.models import VerifyReport
 
 
 def _all_pages(file_path: str) -> str:
@@ -383,12 +385,154 @@ class TestHtmlTrendCharts:
         assert xs
         assert all(RC_X0 <= x <= RC_X1 for x in xs), xs
 
+    def test_x_tick_labels_are_actual_timestamps(self):
+        """X axis labels are absolute timestamps aligned to the tick step."""
+        points = [(100.25, 0, True, ""), (101.75, 1, True, "")]
+        svg = _render_rc_chart(points, 14, 15)
+        labels = re.findall(
+            r'<text class="rc-tick" x="[-\d.]+" y="224"[^>]*>([^<]+)</text>',
+            svg)
+        assert labels == ["100.5", "101.0", "101.5"]
+
+    def test_epoch_x_tick_labels_keep_subsecond_digits(self):
+        """Epoch timestamps stay readable on sub-second steps (3 decimals)."""
+        points = [(1780499422.0369 + i * 0.02, i % 15, True, "")
+                  for i in range(60)]
+        svg = _render_rc_chart(points, 14, 15)
+        labels = re.findall(
+            r'<text class="rc-tick" x="[-\d.]+" y="224"[^>]*>([^<]+)</text>',
+            svg)
+        assert labels
+        assert all(label.startswith("178049942") for label in labels), labels
+        assert re.fullmatch(r"\d+\.\d{3}", labels[0]), labels[0]
+
+    def test_clean_trend_chart_hidden_by_default(self):
+        """Clean RC signals are marked and hidden behind a toggle."""
+        html = self._render(self._report([0, 1, 2, 3, 4]))
+        assert 'class="rc-charts-body hide-clean"' in html
+        assert "rc-chart-card collapsed clean-signal" in html
+        assert 'id="rcCleanToggle"' in html
+        assert 'data-clean-count="1"' in html
+        assert "显示无异常信号 (1)" in html
+        assert "toggleCleanRcCharts()" in html
+
+    def test_failing_report_has_no_clean_toggle(self):
+        """When every RC signal has errors the clean toggle is omitted."""
+        html = self._render(self._report([0, 1, 2, 2, 2]))
+        assert 'class="rc-charts-body" id="rcChartsBody"' in html
+        assert 'class="rc-charts-body hide-clean"' not in html
+        assert "rc-chart-card collapsed clean-signal" not in html
+        assert 'id="rcCleanToggle"' not in html
+
+    def test_report_dark_theme_and_toggle(self):
+        """The report defaults to dark, persists the theme and has a toggle."""
+        html = self._render(self._report([0, 1, 2, 2, 2]))
+        assert '<html lang="zh-CN" data-theme="dark">' in html
+        assert '<meta name="color-scheme" content="dark light">' in html
+        assert 'id="reportThemeToggle"' in html
+        assert 'onclick="toggleReportTheme()"' in html
+        assert "syncReportThemeButton()" in html
+        assert "localStorage.setItem('canvouch-theme'" in html
+        assert ":root[data-theme='dark']" in html
+        assert ".rc-charts-body.hide-clean .rc-chart-card.clean-signal" in html
+
     def test_error_points_survive_decimation(self):
         """Sparse errors inside a dense series still get their dot."""
         values = [i % 15 for i in range(5000)]
         values[2500] = 14            # STALE (repeat) at index 2500
         html = self._render(self._report(values))
         assert "rc-err-dot" in html
+
+
+class TestFullSeriesChartGeometry:
+    """Gaps and failure intervals come from the full series, not the thinned
+    plotting points (PR #65 review: decimation must not merge episodes, invent
+    gaps, or paint failure overlays across missing-frame intervals)."""
+
+    @staticmethod
+    def _series(times, fail_indices):
+        fail = set(fail_indices)
+        return [
+            (t, i % 15, i not in fail, "" if i not in fail else "STALE")
+            for i, t in enumerate(times)
+        ]
+
+    def test_separate_failure_episodes_survive_decimation(self):
+        """Two one-frame failures split by a passing frame stay two episodes."""
+        times = [float(i) for i in range(6000)]
+        points = self._series(times, {1234, 1236})
+        geometry = rc_trend_geometry(points)
+        assert geometry["gaps"] == []
+        assert geometry["error_bands"] == [(1234.0, 1235.0), (1236.0, 1237.0)]
+        assert geometry["fail_steps"] == [
+            (1234.0, 4.0, 1235.0), (1236.0, 6.0, 1237.0)]
+        # The passing recovery frame at t=1235 survives decimation so the
+        # drawn step line shows the recovery jump.
+        assert 1235 in rc_drawn_indices(points)
+        svg = _render_rc_chart(points, 14, 15)
+        assert svg.count('class="rc-err-band"') == 2
+        assert svg.count('class="rc-step-fail"') == 2
+
+    def test_continuous_failures_do_not_invent_gaps_when_decimated(self):
+        """A 1900-frame failure episode in 6000 uniform frames has zero gaps."""
+        times = [float(i) for i in range(6000)]
+        points = self._series(times, range(2000, 3900))
+        geometry = rc_trend_geometry(points)
+        assert geometry["gaps"] == []
+        assert len(geometry["error_bands"]) == 1
+        assert geometry["error_bands"][0] == (2000.0, 3900.0)
+        svg = _render_rc_chart(points, 14, 15)
+        assert 'class="rc-gap"' not in svg
+
+    def test_failure_steps_and_bands_clip_at_gaps(self):
+        """A failure before a missing-frame interval never paints over it."""
+        times = [0.0, 1.0, 2.0, 3.0, 40.0, 41.0, 42.0]
+        points = self._series(times, {2, 3})
+        geometry = rc_trend_geometry(points)
+        assert geometry["gaps"] == [(3.0, 40.0, 3.0)]
+        assert geometry["fail_steps"] == [(2.0, 2.0, 3.0)]
+        assert geometry["error_bands"] == [(2.0, 3.0)]
+        svg = _render_rc_chart(points, 14, 15)
+        assert svg.count('class="rc-gap"') == 1
+        assert svg.count('class="rc-step-fail"') == 1
+        assert svg.count('class="rc-err-band"') == 1
+        # Single failing frame immediately before the gap: no red step and a
+        # minimal band marker at the failing frame only.
+        lone = self._series(times, {3})
+        lone_geometry = rc_trend_geometry(lone)
+        assert not lone_geometry["fail_steps"]
+        assert lone_geometry["error_bands"] == [(3.0, 3.0)]
+        lone_svg = _render_rc_chart(lone, 14, 15)
+        assert 'class="rc-step-fail"' not in lone_svg
+        assert 'class="rc-err-band" x=' in lone_svg
+        assert 'width="2.0"' in lone_svg
+
+    def test_web_trend_row_carries_full_series_geometry(self):
+        """The web API sends gaps/failure intervals computed server-side."""
+        from webapp.service import _rc_trend_rows  # pylint: disable=import-outside-toplevel
+
+        times = [float(i) for i in range(6000)]
+        points = self._series(times, {1234, 1236})
+        report = VerifyReport(trace_path="t.blf")
+        report.rc_series[(0x123, 0, "Counter")] = points
+        report.rc_series_meta[(0x123, 0, "Counter")] = {
+            "length": 4, "max_valid": 14}
+        row = _rc_trend_rows(report)[0]
+        assert row["gaps"] == []
+        assert row["fail_steps"] == [[1234.0, 4.0, 1235.0],
+                                     [1236.0, 6.0, 1237.0]]
+        assert row["error_bands"] == [[1234.0, 1235.0], [1236.0, 1237.0]]
+        point_times = [p[0] for p in row["points"]]
+        for t in (1234.0, 1235.0, 1236.0, 1237.0):
+            assert t in point_times
+
+        gap_report = VerifyReport(trace_path="t.blf")
+        gap_report.rc_series[(0x123, 0, "Counter")] = self._series(
+            [0.0, 1.0, 2.0, 3.0, 40.0, 41.0, 42.0], {3})
+        gap_row = _rc_trend_rows(gap_report)[0]
+        assert gap_row["gaps"] == [[3.0, 40.0, 3.0]]
+        assert gap_row["fail_steps"] == []
+        assert gap_row["error_bands"] == [[3.0, 3.0]]
 
 
 class TestReportPagination:

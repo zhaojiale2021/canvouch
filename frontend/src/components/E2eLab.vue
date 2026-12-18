@@ -2,7 +2,26 @@
   <el-card class="block" shadow="never">
     <template #header>
       <div class="card-head">
-        <span class="step">LAB</span>
+        <svg
+          class="section-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M9 4h6M10 4v5.2L5.4 17.6A2 2 0 0 0 7.2 20h9.6a2 2 0 0 0 1.8-2.4L14 9.2V4"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M7.5 14.5h9"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+        </svg>
         <span>E2E 实验室</span>
         <span class="muted"
           >粘贴一帧 PDU，按 AUTOSAR Profile 计算/校验
@@ -411,15 +430,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.step {
-  width: auto;
-  height: 20px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-size: 10px;
-  letter-spacing: 0.1em;
-}
-
 .profile-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
@@ -433,21 +443,19 @@ onMounted(async () => {
   gap: 3px;
   padding: 9px 11px;
   border: 1px solid var(--cv-border);
-  border-radius: 10px;
+  border-radius: var(--cv-radius);
   background: var(--cv-surface-2);
   color: var(--cv-text);
   cursor: pointer;
   text-align: left;
   transition:
     border-color 0.15s ease,
-    background 0.15s ease,
-    transform 0.15s ease;
+    background 0.15s ease;
 }
 
 .profile-chip:hover {
   border-color: var(--cv-border-strong);
   background: var(--cv-surface-3);
-  transform: translateY(-1px);
 }
 
 .profile-chip:focus-visible {
@@ -458,7 +466,6 @@ onMounted(async () => {
 .profile-chip.active {
   border-color: var(--cv-accent);
   background: var(--cv-accent-soft);
-  box-shadow: inset 0 0 0 1px rgba(79, 143, 247, 0.35);
 }
 
 .profile-chip strong {
@@ -505,10 +512,8 @@ onMounted(async () => {
 
 .pdu-wrap {
   margin-bottom: 16px;
-  padding: 12px;
-  border: 1px solid var(--cv-border);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.012);
+  padding: 12px 0 0;
+  border-top: 1px solid var(--cv-border);
 }
 
 .pdu-head {
@@ -533,7 +538,7 @@ onMounted(async () => {
 .legend-dot {
   width: 9px;
   height: 9px;
-  border-radius: 3px;
+  border-radius: 2px;
   display: inline-block;
   margin-left: 8px;
 }
@@ -547,7 +552,7 @@ onMounted(async () => {
 }
 
 .legend-dot.did {
-  background: var(--cv-accent);
+  background: var(--cv-data);
 }
 
 .pdu-grid {
@@ -562,7 +567,7 @@ onMounted(async () => {
   gap: 4px;
   padding: 4px 6px;
   border: 1px solid var(--cv-border);
-  border-radius: 8px;
+  border-radius: var(--cv-radius-sm);
   background: var(--cv-surface);
   transition:
     border-color 0.15s ease,
@@ -583,23 +588,23 @@ onMounted(async () => {
 }
 
 .pdu-byte.crc {
-  border-color: rgba(248, 113, 113, 0.55);
-  background: rgba(248, 113, 113, 0.09);
+  border-color: var(--cv-danger-border);
+  background: var(--cv-danger-soft);
 }
 
 .pdu-byte.len {
-  border-color: rgba(251, 191, 36, 0.5);
-  background: rgba(251, 191, 36, 0.08);
+  border-color: var(--cv-warning-border);
+  background: var(--cv-warning-soft);
 }
 
 .pdu-byte.did {
-  border-color: rgba(79, 143, 247, 0.55);
-  background: rgba(79, 143, 247, 0.09);
+  border-color: var(--cv-data-border);
+  background: var(--cv-data-soft);
 }
 
 .pdu-index {
   color: var(--cv-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-family: var(--font-mono);
   min-width: 18px;
   text-align: right;
@@ -617,15 +622,21 @@ onMounted(async () => {
   border-color: var(--cv-border);
 }
 
-.layout-table :deep(.el-descriptions__cell) {
+.layout-table
+  :deep(
+    .el-descriptions__body
+      .el-descriptions__table.is-bordered
+      .el-descriptions__cell
+  ) {
   border-color: var(--cv-border);
+  padding: 8px 12px;
 }
 
 .layout-table :deep(.el-descriptions__label) {
   color: var(--cv-muted);
   font-size: 12px;
   font-weight: 500;
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--cv-surface-2);
 }
 
 .layout-table :deep(.el-descriptions__content) {
@@ -659,7 +670,7 @@ onMounted(async () => {
   word-break: break-all;
   background: var(--cv-surface-2);
   border: 1px solid var(--cv-border);
-  border-radius: 6px;
+  border-radius: var(--cv-radius-sm);
   padding: 3px 8px;
   color: var(--cv-text-soft);
   font-size: 12px;
@@ -672,7 +683,7 @@ onMounted(async () => {
 
 .steps summary {
   cursor: pointer;
-  color: #8fb8ff;
+  color: var(--cv-accent-strong);
 }
 
 .steps-scroll {
@@ -680,7 +691,7 @@ onMounted(async () => {
   overflow: auto;
   margin-top: 8px;
   border: 1px solid var(--cv-border);
-  border-radius: 10px;
+  border-radius: var(--cv-radius);
 }
 
 .steps table {
@@ -701,7 +712,7 @@ onMounted(async () => {
 
 .steps th,
 .steps td {
-  border-bottom: 1px solid var(--el-border-color-extra-light);
+  border-bottom: 1px solid var(--cv-border);
   padding: 5px 8px;
   text-align: left;
 }

@@ -274,6 +274,35 @@ function toggleRcCharts() {
   btn.textContent = hidden ? '隐藏趋势图' : '查看趋势图';
   btn.setAttribute('aria-pressed', String(!hidden));
 }
+function toggleCleanRcCharts() {
+  const body = document.getElementById('rcChartsBody');
+  const btn = document.getElementById('rcCleanToggle');
+  if (!body || !btn) return;
+  const hidden = body.classList.toggle('hide-clean');
+  const count = btn.dataset.cleanCount || '';
+  btn.textContent = (hidden ? '显示无异常信号' : '隐藏无异常信号') +
+    (count ? ' (' + count + ')' : '');
+  btn.setAttribute('aria-pressed', String(!hidden));
+}
+function syncReportThemeButton() {
+  const dark = document.documentElement.dataset.theme !== 'light';
+  const btn = document.getElementById('reportThemeToggle');
+  if (!btn) return;
+  const label = dark ? '切换到亮色主题' : '切换到暗色主题';
+  btn.setAttribute('aria-label', label);
+  btn.title = label;
+  const text = document.getElementById('reportThemeLabel');
+  if (text) text.textContent = dark ? '亮色' : '暗色';
+  const icon = document.getElementById('reportThemeIcon');
+  if (icon) icon.textContent = dark ? '☀' : '☾';
+}
+function toggleReportTheme() {
+  const root = document.documentElement;
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = next;
+  try { localStorage.setItem('canvouch-theme', next); } catch (err) {}
+  syncReportThemeButton();
+}
 function updateBtns(activeId) {
   document.querySelectorAll('.filter-bar button').forEach(b => {
     if (!b.dataset.filter) return;
@@ -360,6 +389,7 @@ document.querySelectorAll('.rc-svg').forEach(svg => {
   });
 });
 (async function initReportPage() {
+  syncReportThemeButton();
   const input = document.getElementById('searchInput');
   const q = new URLSearchParams(window.location.search).get('q');
   if (q && q.trim() && input) {

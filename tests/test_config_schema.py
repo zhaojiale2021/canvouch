@@ -83,6 +83,21 @@ def test_generated_example_config_validates(tmp_path):
     assert get_validation(generated["crc"]["preset"])[0] == "validated"
 
 
+def test_custom_crc_hex_width_is_limited_to_the_loader_range():
+    """Hex widths must stay inside 8..64, matching CRCParams validation."""
+    validator = Draft202012Validator(_schema())
+    base = {"dbc": "network.dbc", "traces": ["trace.blf"]}
+
+    def config_with_width(width):
+        return {**base, "crc": {"custom": {"width": width, "poly": "0x07"}}}
+
+    for width in ("0x8", "0x40", "0x08", "0x3F", "0X20", "0x0A"):
+        validator.validate(config_with_width(width))
+    for width in ("0x1", "0x7", "0x41", "0x100", "0x0", "0x0041", "8", "0xGG"):
+        with pytest.raises(Exception):
+            validator.validate(config_with_width(width))
+
+
 def test_dataid_mapping_accepts_a_name_or_an_inline_object():
     """dataid.mapping is either a named layout or an inline object."""
     validator = Draft202012Validator(_schema())

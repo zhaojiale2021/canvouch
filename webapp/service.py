@@ -21,9 +21,9 @@ from crc_checker.config import DEFAULT_MAX_FRAMES, RunConfig, load_config
 from crc_checker.report.ci import failing_keys
 from crc_checker.report.html import write_html
 from crc_checker.report.serializer import coverage_to_dict
-from crc_checker.report.trends import (RC_MAX_POINTS, count_rc_episodes,
-                                       minmax_decimate, split_trend_points,
-                                       crc_sample_stats, rc_sample_stats)
+from crc_checker.report.trends import (count_rc_episodes, crc_sample_stats,
+                                       rc_drawn_series, rc_sample_stats,
+                                       rc_trend_geometry)
 from crc_checker.verify.cancellation import CancellationToken
 from crc_checker.verify.models import VerifyReport, VerifyVerdict
 from crc_checker.verify.runner import RunnerError, run_config
@@ -318,15 +318,15 @@ class ReportLease:  # pylint: disable=too-few-public-methods
 
 def _decimate_trend_points(points: list) -> list:
     """Series points for the results view: pass points min/max-decimated
-    (same caps as the HTML SVG), error points always kept.
+    (same caps as the HTML SVG), error points always kept, with failure
+    transition endpoints and gap boundary frames pinned.
 
     Returns [[t, value, fail, category], ...] in time order.
     """
-    pass_pts, fail_pts = split_trend_points(points)
-    merged = ([(t, v, 0, "") for t, v in minmax_decimate(pass_pts, RC_MAX_POINTS)]
-              + [(t, v, 1, cat) for t, v, cat in fail_pts])
-    merged.sort(key=lambda p: p[0])
-    return [[t, v, fail, cat] for t, v, fail, cat in merged]
+    return [
+        [t, value, 0 if ok else 1, category]
+        for t, value, ok, category in rc_drawn_series(points)
+    ]
 
 
 def _rc_trend_rows(report: VerifyReport) -> list[dict]:
@@ -336,6 +336,7 @@ def _rc_trend_rows(report: VerifyReport) -> list[dict]:
         if not points:
             continue
         meta = report.rc_series_meta.get((fid, ch, sig), {})
+        geometry = rc_trend_geometry(points)
         rows.append({
             "signal": sig,
             "frame_id": fid,
@@ -353,6 +354,11 @@ def _rc_trend_rows(report: VerifyReport) -> list[dict]:
             "t0": points[0][0],
             "tspan": points[-1][0] - points[0][0],
             "points": _decimate_trend_points(points),
+            # Full-series geometry: the client must not reconstruct gaps or
+            # failure episodes from the decimated plotting points.
+            "gaps": [list(gap) for gap in geometry["gaps"]],
+            "fail_steps": [list(step) for step in geometry["fail_steps"]],
+            "error_bands": [list(band) for band in geometry["error_bands"]],
         })
     # Signals with errors first, then by frame id / signal name
     rows.sort(key=lambda r: (-r["errors"], r["frame_id"], r["signal"]))

@@ -402,18 +402,43 @@ def _page_html(report: VerifyReport, sections: list[str], stats: dict,
         banner_detail = (f"{stats['check_pass']}/{stats['check_total']} 项 "
                          f"· {stats['check_rate']}")
     html = f"""<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
 <title>CanVouch 校验报告</title>
 <style>
 {CSS}
 </style>
+<script>
+try {{
+  var storedTheme = localStorage.getItem('canvouch-theme');
+  if (storedTheme === 'light' || storedTheme === 'dark') {{
+    document.documentElement.dataset.theme = storedTheme;
+  }}
+}} catch (err) {{}}
+</script>
 </head>
 <body>
 <div class="container">
-<h1>CanVouch 校验报告</h1>
+<div class="report-masthead">
+  <svg class="report-mark" viewBox="0 0 64 64" width="36" height="36" aria-hidden="true">
+    <rect x="2" y="2" width="60" height="60" rx="12" fill="#f5f8f6" stroke="#12211d" stroke-width="3"/>
+    <path d="M10 43h10v-9h10v-9h10v-9h14" fill="none" stroke="#12211d" stroke-width="4.5"/>
+    <circle cx="44" cy="16" r="5" fill="#c2470c"/>
+  </svg>
+  <div class="masthead-copy">
+    <h1>CanVouch 校验报告</h1>
+    <p class="report-sub">CAN 保护校验 · CRC / Rolling Counter / E2E</p>
+  </div>
+  <button id="reportThemeToggle" class="masthead-btn" type="button"
+          aria-label="切换到亮色主题" title="切换到亮色主题"
+          onclick="toggleReportTheme()">
+    <span id="reportThemeIcon" aria-hidden="true">&#9728;</span>
+    <span id="reportThemeLabel">亮色</span>
+  </button>
+</div>
 <div class="info-bar">
   DBC: {escape(dbc_display)}<br>
   Trace: {escape(report.trace_path or '')}<br>

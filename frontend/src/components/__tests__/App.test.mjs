@@ -262,6 +262,69 @@ describe('App async verification', () => {
     expect(fetchJob).toHaveBeenCalledTimes(1)
   })
 
+  it('默认暗色主题,可切换到亮色并持久化到 localStorage', async () => {
+    localStorage.removeItem('canvouch-theme')
+    delete document.documentElement.dataset.theme
+    const wrapper = await mountApp()
+    const toggle = wrapper.find('.theme-toggle')
+    expect(toggle.exists()).toBe(true)
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(toggle.text()).toContain('亮色')
+    expect(toggle.attributes('aria-label')).toBe('切换到亮色主题')
+
+    await toggle.trigger('click')
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(localStorage.getItem('canvouch-theme')).toBe('light')
+    expect(toggle.text()).toContain('暗色')
+    expect(toggle.attributes('aria-label')).toBe('切换到暗色主题')
+
+    await toggle.trigger('click')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('canvouch-theme')).toBe('dark')
+    wrapper.unmount()
+    localStorage.removeItem('canvouch-theme')
+    delete document.documentElement.dataset.theme
+  })
+
+  it('刷新按钮重新扫描项目列表,切回窗口也会自动刷新', async () => {
+    const wrapper = await mountApp()
+    expect(fetchProjects).toHaveBeenCalledTimes(1)
+    const refresh = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('刷新'))
+    expect(refresh).toBeTruthy()
+
+    fetchProjects.mockResolvedValue({
+      projects: [
+        {
+          id: 'demo/basic',
+          oem: 'demo',
+          model: 'basic',
+          summary: {},
+          dbc_files: [],
+          sample_traces: ['demo.csv'],
+        },
+        {
+          id: 'demo/copied',
+          oem: 'demo',
+          model: 'copied',
+          summary: {},
+          dbc_files: [],
+          sample_traces: [],
+        },
+      ],
+    })
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(fetchProjects).toHaveBeenCalledTimes(2)
+    expect(wrapper.vm.projects.map((item) => item.id)).toContain('demo/copied')
+
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(fetchProjects).toHaveBeenCalledTimes(3)
+    wrapper.unmount()
+  })
+
   it('shows upload progress and can cancel before a job id exists', async () => {
     verifySample.mockImplementation(({ onProgress, signal }) => {
       onProgress(5, 10)
