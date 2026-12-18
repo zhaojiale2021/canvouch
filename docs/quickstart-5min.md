@@ -82,9 +82,10 @@ Open `http://127.0.0.1:8000`.
 
 ## Package and container releases
 
-Push a `v*` tag such as `v0.2.2`. Release automation:
+Push a `v*` tag such as `v0.5.0` (must match both `crc_checker.__version__`
+and `frontend/package.json`). Release automation:
 
-1. verifies the tag against `crc_checker.__version__`;
+1. verifies the tag against `crc_checker.__version__` and `frontend/package.json`;
 2. runs pylint and pytest;
 3. builds wheel and source distribution;
 4. publishes to PyPI through the configured trusted publisher;

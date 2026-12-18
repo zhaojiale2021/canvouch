@@ -46,7 +46,7 @@ def test_schema_enums_match_the_python_constants():
     schema = _schema()
     crc = schema["properties"]["crc"]["properties"]
     assert set(crc["custom"]["properties"]["type"]["enum"]) == CHECKSUM_TYPES
-    assert crc["custom"]["properties"]["width"]["minimum"] == 8
+    assert crc["custom"]["properties"]["width"]["anyOf"][0]["minimum"] == 8
     for path in ("range", "crc.range_overrides"):
         node = schema["properties"]
         if path == "crc.range_overrides":

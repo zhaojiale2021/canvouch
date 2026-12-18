@@ -105,8 +105,8 @@ def _crc_label(crc: dict) -> str:
     if not crc:
         return "RC only"
     if crc.get("auto_classify"):
-        base = crc.get("preset") or "from DBC comments"
-        return f"{base} (from DBC comments)"
+        base = crc.get("preset")
+        return f"{base} (from DBC comments)" if base else "from DBC comments"
     if crc.get("profile_by_width"):
         profiles = ", ".join(sorted(crc.get("profiles") or {})) or "built-in"
         return f"profile by CRC width ({profiles})"

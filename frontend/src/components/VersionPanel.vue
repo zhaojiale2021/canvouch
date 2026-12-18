@@ -171,18 +171,36 @@ onMounted(load)
 </script>
 
 <style scoped>
+.version-panel :deep(.el-button) {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--cv-border);
+  color: var(--cv-text-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.version-panel :deep(.el-button:hover) {
+  color: var(--cv-text);
+  border-color: var(--cv-border-strong);
+  background: rgba(255, 255, 255, 0.07);
+}
+
 .version-alert {
   margin-bottom: 12px;
 }
+
 .tag-gap {
   margin-left: 8px;
 }
+
 .hint {
   margin-top: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--cv-muted);
   font-size: 12px;
   line-height: 1.7;
 }
+
 .token-row {
   display: flex;
   gap: 8px;

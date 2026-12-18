@@ -173,6 +173,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
                 dataid_profile=protection.crc_profile,
                 e2e_status=e2e_status,
                 channel=frame.channel,
+                frame_index=frame.frame_index,
                 protection_group_id=id(protection),
             )
             if not is_pass:
@@ -221,6 +222,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
                 dataid_profile=protection.crc_profile,
                 e2e_status="Ok",
                 channel=frame.channel,
+                frame_index=frame.frame_index,
                 protection_group_id=id(protection),
             )
             episode = self._open_fail.pop(key, None)
@@ -311,6 +313,7 @@ class RollingCounterVerifier(ProtectionAlgorithm):
             dataid_profile=protection.crc_profile,
             e2e_status=e2e_status,
             channel=frame.channel,
+            frame_index=frame.frame_index,
             protection_group_id=id(protection),
         )
         if not is_pass:

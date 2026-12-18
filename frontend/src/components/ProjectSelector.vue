@@ -11,29 +11,67 @@
       </div>
     </template>
 
-    <el-select
-      :model-value="projectId"
-      filterable
-      clearable
-      :disabled="projectLoading || running"
-      :loading="projectLoading"
-      placeholder="按分组 / 项目选择"
-      class="project-select"
-      @update:model-value="$emit('update:projectId', $event)"
-    >
-      <el-option-group
-        v-for="group in projectGroups"
-        :key="group.label"
-        :label="group.label"
+    <div class="selector-row">
+      <el-select
+        :model-value="projectId"
+        filterable
+        clearable
+        :disabled="projectLoading || running"
+        :loading="projectLoading"
+        placeholder="按分组 / 项目选择"
+        class="project-select"
+        @update:model-value="$emit('update:projectId', $event)"
       >
-        <el-option
-          v-for="projectItem in group.items"
-          :key="projectItem.id"
-          :label="projectLabel(projectItem)"
-          :value="projectItem.id"
-        />
-      </el-option-group>
-    </el-select>
+        <el-option-group
+          v-for="group in projectGroups"
+          :key="group.label"
+          :label="group.label"
+        >
+          <el-option
+            v-for="projectItem in group.items"
+            :key="projectItem.id"
+            :label="projectLabel(projectItem)"
+            :value="projectItem.id"
+          />
+        </el-option-group>
+      </el-select>
+      <el-button
+        size="small"
+        plain
+        class="prompt-btn"
+        @click="promptVisible = true"
+      >
+        <svg
+          class="prompt-icon"
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect
+            x="8"
+            y="8"
+            width="11"
+            height="12"
+            rx="2"
+            stroke="currentColor"
+            stroke-width="1.7"
+          />
+          <path
+            d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          />
+        </svg>
+        复制 Agent 生成项目配置提示词
+      </el-button>
+    </div>
+    <p class="agent-hint muted">
+      把需求交给 Agent：在 projects/ 下生成 config.json + DBC/trace
+    </p>
+
     <div
       v-if="projectLoading"
       class="empty-projects"
@@ -44,17 +82,8 @@
     </div>
     <div v-else-if="!projects.length && !loadError" class="empty-projects">
       <span class="muted"
-        >服务端没有扫描到项目。可复制下方提示词，让 Agent 在 projects/
+        >服务端没有扫描到项目。可复制上方提示词，让 Agent 在 projects/
         下生成项目配置。</span
-      >
-    </div>
-
-    <div class="agent-prompt-row">
-      <el-button size="small" plain @click="promptVisible = true">
-        复制 Agent 生成项目配置提示词
-      </el-button>
-      <span class="muted"
-        >把需求交给 Agent：在 projects/ 下生成 config.json + DBC/trace</span
       >
     </div>
 
@@ -84,22 +113,27 @@
           <span class="mono">{{ item.value }}</span>
         </span>
       </div>
-      <div class="detail-row muted">
-        DBC：{{ project.dbc_files.join('、') || '无' }}
+      <div class="detail-row dbc-row">
+        <span class="muted row-label">DBC</span>
+        <span class="value-text">{{
+          project.dbc_files.join('、') || '无'
+        }}</span>
       </div>
-      <div v-if="project.sample_traces.length" class="detail-row">
-        <span class="muted">仓库内示例 trace：</span>
-        <el-button
-          v-for="traceName in project.sample_traces"
-          :key="traceName"
-          size="small"
-          link
-          type="primary"
-          :disabled="running"
-          @click="$emit('sample', traceName)"
-        >
-          {{ traceName }}
-        </el-button>
+      <div v-if="project.sample_traces.length" class="detail-row sample-row">
+        <span class="muted row-label">示例 trace</span>
+        <div class="sample-list">
+          <el-button
+            v-for="traceName in project.sample_traces"
+            :key="traceName"
+            size="small"
+            plain
+            class="sample-btn"
+            :disabled="running"
+            @click="$emit('sample', traceName)"
+          >
+            {{ traceName }}
+          </el-button>
+        </div>
         <span class="muted">点击直接校验，无需上传</span>
       </div>
     </div>
@@ -152,40 +186,48 @@ function projectLabel(item) {
 </script>
 
 <style scoped>
-.card-head {
+.selector-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
-.card-head .muted {
-  margin-left: auto;
+
+.project-select {
+  flex: 0 1 440px;
+  width: 440px;
+  max-width: 100%;
 }
-.step {
+
+.prompt-btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
+  gap: 6px;
+  color: var(--cv-text-soft);
+  background: var(--cv-surface-2);
+  border-color: var(--cv-border);
+}
+
+.prompt-btn:hover {
+  color: #8fb8ff;
+  border-color: rgba(79, 143, 247, 0.45);
+  background: var(--cv-accent-soft);
+}
+
+.prompt-icon {
+  flex: 0 0 auto;
+}
+
+.agent-hint {
+  margin: 8px 0 0;
+}
+
+.prompt-text :deep(.el-textarea__inner) {
   font-size: 12px;
-  background: var(--el-color-primary);
-  color: #fff;
+  line-height: 1.7;
+  color: var(--cv-text-soft);
 }
-.project-select {
-  width: 420px;
-  max-width: 100%;
-  margin-top: 8px;
-}
-.agent-prompt-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-}
-.prompt-text {
-  width: 100%;
-}
+
 .empty-projects {
   display: flex;
   align-items: center;
@@ -193,40 +235,98 @@ function projectLabel(item) {
   margin-top: 12px;
   flex-wrap: wrap;
 }
+
 .project-detail {
-  margin-top: 14px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--cv-border);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
+
 .detail-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px;
+  gap: 8px 12px;
   font-size: 12px;
-  align-items: baseline;
+  align-items: center;
   overflow-wrap: anywhere;
 }
+
 .detail-item {
   display: inline-flex;
-  gap: 6px;
+  gap: 8px;
   align-items: baseline;
+  padding: 5px 10px;
+  border: 1px solid var(--cv-border);
+  border-radius: 8px;
+  background: var(--cv-surface-2);
 }
+
+.detail-item .muted {
+  font-size: 11px;
+}
+
+.detail-item .mono {
+  color: var(--cv-text-soft);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.row-label {
+  flex: 0 0 68px;
+  width: 68px;
+}
+
+.value-text {
+  color: var(--cv-text-soft);
+  overflow-wrap: anywhere;
+}
+
+.sample-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sample-btn {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--cv-text-soft);
+  background: var(--cv-surface-2);
+  border-color: var(--cv-border);
+}
+
+.sample-btn:hover:not(.is-disabled) {
+  color: #8fb8ff;
+  border-color: rgba(79, 143, 247, 0.45);
+  background: var(--cv-accent-soft);
+}
+
 @media (max-width: 720px) {
   .card-head {
     align-items: flex-start;
-    flex-wrap: wrap;
   }
+
   .card-head .muted {
     width: 100%;
-    margin-left: 30px;
+    margin-left: 34px;
   }
+
   .project-select {
     width: 100%;
+    flex-basis: 100%;
   }
+
   .empty-projects {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .row-label {
+    flex-basis: 100%;
+    width: 100%;
   }
 }
 </style>

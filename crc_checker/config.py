@@ -712,7 +712,9 @@ def load_config(config_path: str) -> RunConfig:
             str(key).lower() for key in cfg.crc_profiles}
         cfg.crc_message_profiles = {}
         for key, hint in raw_message_profiles.items():
-            _optional_type(hint, str, f"crc.message_profiles[{key!r}]")
+            if not isinstance(hint, str):
+                raise ValueError(
+                    f"crc.message_profiles[{key!r}] must be a profile name string")
             resolved = (hint.lower() if hint.lower() in available_profiles
                         else profile_key_from_hint(hint))
             if resolved is None or resolved not in available_profiles:
@@ -720,7 +722,8 @@ def load_config(config_path: str) -> RunConfig:
                     f"crc.message_profiles[{key!r}]: unknown profile {hint!r}")
             cfg.crc_message_profiles[key] = resolved
         for key, override in cfg.crc_range_overrides.items():
-            _optional_type(override, dict, f"crc.range_overrides[{key!r}]")
+            if not isinstance(override, dict):
+                raise ValueError(f"crc.range_overrides[{key!r}] must be an object")
             unknown = set(override) - {
                 "mode", "start_byte", "end_byte", "reverse",
                 "trailer_byte", "trailer_mask",

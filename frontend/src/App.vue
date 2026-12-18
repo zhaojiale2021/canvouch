@@ -1,16 +1,24 @@
 <template>
   <div class="page">
     <header class="topbar">
-      <div class="brand">
-        <img class="brand-logo" :src="logoUrl" alt="" width="32" height="32" />
-        <div class="brand-copy">
-          <h1>CanVouch</h1>
-          <span class="subtitle"
-            >DBC 感知的 CRC / Rolling Counter / E2E 保护校验（网页版）</span
-          >
+      <div class="topbar-inner">
+        <div class="brand">
+          <img
+            class="brand-logo"
+            :src="logoUrl"
+            alt=""
+            width="36"
+            height="36"
+          />
+          <div class="brand-copy">
+            <h1>CanVouch</h1>
+            <span class="subtitle"
+              >DBC 感知的 CRC / Rolling Counter / E2E 保护校验</span
+            >
+          </div>
         </div>
+        <VersionPanel />
       </div>
-      <VersionPanel />
     </header>
 
     <main class="content">
@@ -79,8 +87,27 @@
               :on-exceed="onFileExceed"
               :file-list="fileList"
             >
-              <div class="upload-text">
-                把 trace 文件拖到这里，或<em>点击选择</em>
+              <div class="upload-box">
+                <span class="upload-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+                    <path
+                      d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                    <path
+                      d="M4 15v2.5A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V15"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </span>
+                <div class="upload-text">
+                  把 trace 文件拖到这里，或<em>点击选择</em>
+                </div>
               </div>
               <template #tip>
                 <div class="muted">
@@ -172,11 +199,12 @@
 
           <div
             v-if="jobStatus"
-            class="job-status block"
+            :class="['job-status', 'block', jobStatus]"
             role="status"
             aria-live="polite"
             aria-atomic="true"
           >
+            <span class="status-dot" aria-hidden="true"></span>
             <span>{{ jobStatusText }}</span>
             <span v-if="uploadProgress !== null" class="mono">
               上传 {{ uploadProgress }}%
@@ -402,79 +430,174 @@ onMounted(() => {
 .page {
   min-height: 100vh;
 }
+
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(11, 14, 21, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--cv-border);
+}
+
+.topbar-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 12px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 24px;
-  border-bottom: 1px solid var(--el-border-color);
-  background: var(--el-bg-color-overlay);
+  gap: 16px;
 }
+
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  min-width: 0;
 }
+
 .brand-logo {
   display: block;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   flex: 0 0 auto;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.38);
 }
+
 .brand-copy {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 4px 12px;
+  min-width: 0;
 }
+
 .brand h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   line-height: 1.2;
 }
+
 .subtitle {
-  color: var(--el-text-color-secondary);
+  color: var(--cv-muted);
   font-size: 12px;
 }
+
 .content {
-  max-width: 1180px;
+  width: 100%;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 20px 24px 48px;
+  padding: 22px 24px 56px;
 }
+
 .main-tabs :deep(.el-tabs__header) {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
+
+.main-tabs :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+  background: var(--cv-border);
+}
+
+.main-tabs :deep(.el-tabs__item) {
+  height: 44px;
+  padding: 0 18px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cv-muted);
+}
+
+.main-tabs :deep(.el-tabs__item.is-active) {
+  color: var(--cv-text);
+}
+
+.main-tabs :deep(.el-tabs__active-bar) {
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(90deg, #38bdf8, #4f8ff7);
+}
+
 .block {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
+
 .preline :deep(.el-alert__title),
 .preline :deep(.el-alert__description) {
   white-space: pre-line;
 }
-.card-head {
+
+:deep(.el-upload-dragger) {
+  padding: 26px 16px;
+  border: 1px dashed var(--cv-border-strong);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.015);
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+:deep(.el-upload-dragger:hover) {
+  border-color: var(--cv-accent);
+  background: var(--cv-accent-soft);
+}
+
+.upload-box {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 10px;
 }
-.card-head .muted {
-  margin-left: auto;
+
+.upload-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: #8fb8ff;
+  background: var(--cv-accent-soft);
+  border: 1px solid rgba(79, 143, 247, 0.28);
 }
-.step {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  font-size: 12px;
-  background: var(--el-color-primary);
-  color: #fff;
-}
+
 .upload-text {
-  color: var(--el-text-color-regular);
+  color: var(--cv-text-soft);
+  font-size: 14px;
 }
+
+.upload-text em {
+  font-style: normal;
+  font-weight: 600;
+  color: #8fb8ff;
+}
+
+.options {
+  gap: 0;
+  border: 1px solid var(--cv-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.012);
+}
+
+.option {
+  padding: 12px 16px;
+  min-height: 52px;
+}
+
+.option + .option {
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.option-label {
+  flex-basis: 92px;
+  width: 92px;
+  font-weight: 500;
+}
+
 .run-bar {
   display: flex;
   align-items: center;
@@ -482,45 +605,117 @@ onMounted(() => {
   /* Bleed to the card edges: a sticky footer with the page background showed
      as a white strip against the dark card and hid the rounded corners. */
   margin: 20px -20px -20px;
-  padding: 12px 20px;
+  padding: 14px 20px;
   position: sticky;
   bottom: 0;
   z-index: 5;
-  background: var(--el-card-bg-color, var(--el-bg-color-overlay));
+  background: rgba(18, 24, 36, 0.9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   color: var(--el-text-color-primary);
   border-top: 1px solid var(--el-border-color-lighter);
-  border-radius: 0 0 4px 4px;
+  border-radius: 0 0 var(--cv-radius) var(--cv-radius);
 }
+
+.run-bar .el-button--primary {
+  min-width: 132px;
+}
+
+.job-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border: 1px solid var(--cv-border);
+  border-radius: 12px;
+  background: var(--cv-surface);
+  font-size: 13px;
+  color: var(--cv-text-soft);
+  box-shadow: var(--cv-shadow);
+}
+
+.job-status .status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cv-accent);
+  box-shadow: 0 0 0 4px var(--cv-accent-soft);
+}
+
+.job-status.running .status-dot,
+.job-status.queued .status-dot {
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+.job-status.succeeded .status-dot {
+  background: var(--cv-success);
+  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16);
+}
+
+.job-status.failed .status-dot,
+.job-status.error .status-dot {
+  background: var(--cv-danger);
+  box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.16);
+}
+
+.job-status.cancelled .status-dot {
+  background: var(--cv-muted);
+  box-shadow: none;
+}
+
+.job-status .mono {
+  margin-left: auto;
+  color: var(--cv-muted);
+}
+
+@keyframes status-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
 @media (max-width: 720px) {
-  .topbar {
+  .topbar-inner {
     align-items: flex-start;
     flex-direction: column;
     gap: 10px;
     padding: 12px 16px;
   }
+
   .brand {
     align-items: flex-start;
   }
+
   .brand-copy {
     flex-direction: column;
     gap: 2px;
   }
+
   .content {
     padding: 14px 12px 32px;
   }
+
   .card-head {
     align-items: flex-start;
-    flex-wrap: wrap;
   }
+
   .card-head .muted {
     width: 100%;
-    margin-left: 30px;
+    margin-left: 34px;
   }
+
+  .option-label {
+    flex-basis: 100%;
+    width: 100%;
+    line-height: 1.4;
+  }
+
   .run-bar {
     align-items: stretch;
     flex-direction: column;
     gap: 8px;
   }
+
   .run-bar .el-button {
     width: 100%;
   }

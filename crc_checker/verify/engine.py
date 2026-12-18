@@ -95,6 +95,7 @@ class VerifyEngine:
                 break
 
             frame_count += 1
+            frame.frame_index = frame_count
             report.total_frames = frame_count
             channel = frame.channel
             report.channel_frames[channel] = (
@@ -142,30 +143,23 @@ class VerifyEngine:
                                             frame.channel)
 
             # Run each algorithm on each protection group
+            current_key = (frame.timestamp, frame.arbitration_id, frame.channel)
             for prot in protections:
                 for algo in self.algorithms:
                     result = algo.verify(frame, prot)
                     if result is not None:
-                        if isinstance(result, list):
-                            for verdict in result:
-                                if verdict.protection_group_id is None:
-                                    verdict.protection_group_id = id(prot)
-                                # A stateful algorithm may emit a verdict from
-                                # an earlier frame alongside the current one;
-                                # stamp each with its own trace position.
-                                verdict.frame_index = frame_positions.get(
-                                    (verdict.timestamp, verdict.frame_id,
-                                     verdict.channel), frame_count)
-                            report.verdicts.extend(result)
-                            report.total_verdicts += len(result)
-                        else:
-                            if result.protection_group_id is None:
-                                result.protection_group_id = id(prot)
-                            result.frame_index = frame_positions.get(
-                                (result.timestamp, result.frame_id,
-                                 result.channel), frame_count)
-                            report.verdicts.append(result)
-                            report.total_verdicts += 1
+                        verdicts = result if isinstance(result, list) else [result]
+                        for verdict in verdicts:
+                            if verdict.protection_group_id is None:
+                                verdict.protection_group_id = id(prot)
+                            # Built-in algorithms stamp the current frame's
+                            # frame_index at verdict creation, so a folded RC
+                            # verdict keeps the frame it started on (and
+                            # duplicate-timestamp frames stay separate).
+                            self._stamp_frame_index(
+                                verdict, current_key, frame_count, frame_positions)
+                        report.verdicts.extend(verdicts)
+                        report.total_verdicts += len(verdicts)
 
             if progress_callback:
                 progress_callback(frame_count, None)
@@ -178,10 +172,12 @@ class VerifyEngine:
             if pending:
                 for verdict in pending:
                     # Folded verdicts are created inside the stateful algorithm
-                    # and never pass through the per-frame index assignment;
-                    # recover it so the report can find the frame's hex dump.
-                    verdict.frame_index = frame_positions.get(
-                        (verdict.timestamp, verdict.frame_id, verdict.channel), 0)
+                    # and normally carry the original frame_index; fall back to
+                    # the timestamp map for custom algorithms.
+                    if not getattr(verdict, "frame_index", 0):
+                        verdict.frame_index = frame_positions.get(
+                            (verdict.timestamp, verdict.frame_id,
+                             verdict.channel), 0)
                 report.verdicts.extend(pending)
                 report.total_verdicts += len(pending)
 
@@ -194,6 +190,22 @@ class VerifyEngine:
         self._collect_coverage(report)
 
         return report
+
+    @staticmethod
+    def _stamp_frame_index(verdict, current_key: tuple, current_index: int,
+                           frame_positions: dict) -> None:
+        """Give a verdict its source frame's trace position.
+
+        Built-in algorithms already set ``frame_index`` from the frame they
+        created the verdict for. Custom algorithms may leave it at 0: a verdict
+        matching the frame being processed belongs to that frame, otherwise fall
+        back to the first frame with the same timestamp/id/channel.
+        """
+        if getattr(verdict, "frame_index", 0):
+            return
+        key = (verdict.timestamp, verdict.frame_id, verdict.channel)
+        verdict.frame_index = (current_index if key == current_key
+                               else frame_positions.get(key, current_index))
 
     def _reset_rc_series(self) -> None:
         """Drop RC series state (per-run; RC continuity state survives)."""

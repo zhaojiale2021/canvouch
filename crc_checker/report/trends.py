@@ -24,22 +24,12 @@ RC_X0, RC_X1 = 44, 984
 RC_Y0, RC_Y1 = 210, 14
 RC_MAX_POINTS = 1000          # drawn pass points (min/max-decimated beyond this)
 RC_MAX_ERROR_DOTS = 2000      # drawn error dots (uniformly thinned beyond this)
-# Vertex markers only for sparse series: an 8px marker needs ~8px spacing
-# (940px plot ≈ 117 points). Dense series draw a clean line; the per-point
-# readout is the hover crosshair's job (independent of the markers).
-RC_MARKER_LIMIT = 120
-
-# Valid sample points: one shared marker referenced by sparse charts'
-# polylines via marker-start/mid/end — no per-point HTML. Dense charts skip
-# the markers entirely (an 8px dot every ~1px floods the line); the crosshair
-# hover carries the per-point readout.
-_RC_MARKER_DEFS = (
-    '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'
-    '<marker id="rc-pt" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="8" '
-    'markerHeight="8" markerUnits="userSpaceOnUse">'
-    '<circle cx="4" cy="4" r="2.8" fill="#3987e5" stroke="#16213e" stroke-width="1.2"/>'
-    '</marker></defs></svg>'
-)
+# Sample dots only for sparse series: a dot per frame on a dense trace turns
+# into a solid stripe (and floods the DOM). Dense charts keep the step line and
+# error dots; the crosshair hover carries the per-sample readout.
+RC_SAMPLE_DOT_LIMIT = 120
+RC_DISCRETE_Y_MAX = 15        # 4-bit counters: label every integer value
+RC_GAP_FACTOR = 4.0           # a sample gap above 4x median = missing frames
 
 
 def _nice_step(span: float, target: int) -> float:
@@ -201,7 +191,6 @@ def _rc_error_stats(errors: int, episodes: int) -> str:
             f'<span class="err">{episodes}</span> {unit}')
 
 
-# pylint: disable=too-many-locals
 def _channel_number(value) -> int:
     """Coerce a trace channel to a display integer (None/str -> best effort)."""
     try:
@@ -210,9 +199,135 @@ def _channel_number(value) -> int:
         return 0
 
 
+def _rc_gap_limit(points: list) -> float:
+    """Sample interval above which a hold is a missing-frame gap."""
+    deltas = sorted(
+        points[i + 1][0] - points[i][0]
+        for i in range(len(points) - 1)
+        if points[i + 1][0] > points[i][0])
+    if len(deltas) < 2:
+        return math.inf
+    # Lower median: a single huge gap must not raise the threshold itself.
+    median = deltas[(len(deltas) - 1) // 2]
+    return max(median * RC_GAP_FACTOR, 1e-9)
+
+
+def _step_path_d(segment: list, x_of, y_of) -> str:
+    """Step-after path: hold each value until the next frame, then jump."""
+    parts = [f"M {x_of(segment[0][0]):.1f} {y_of(segment[0][1]):.1f}"]
+    prev_v = segment[0][1]
+    for point in segment[1:]:
+        t, v = point[0], point[1]
+        parts.append(f"H {x_of(t):.1f}")
+        if v != prev_v:
+            parts.append(f"V {y_of(v):.1f}")
+            prev_v = v
+    return " ".join(parts)
+
+
+def _rc_step_geometry(drawn: list, x_of, y_of) -> tuple:
+    """Step subpaths, gap holds, failing steps and error bands."""
+    gap_limit = _rc_gap_limit(drawn)
+    segments = [[drawn[0]]]
+    gaps = []
+    for prev, cur in zip(drawn, drawn[1:]):
+        if cur[0] - prev[0] > gap_limit:
+            gaps.append((prev[0], cur[0], prev[1]))
+            segments.append([cur])
+        else:
+            segments[-1].append(cur)
+    step_paths = [_step_path_d(seg, x_of, y_of) for seg in segments]
+
+    fail_spans = []
+    for index, point in enumerate(drawn):
+        if point[2]:
+            continue
+        end_t = drawn[index + 1][0] if index + 1 < len(drawn) else point[0]
+        if end_t > point[0]:
+            fail_spans.append((point[0], point[1], end_t))
+
+    error_bands = []
+    index = 0
+    while index < len(drawn):
+        if drawn[index][2]:
+            index += 1
+            continue
+        start = index
+        while index + 1 < len(drawn) and not drawn[index + 1][2]:
+            index += 1
+        end_t = (drawn[index + 1][0] if index + 1 < len(drawn)
+                 else drawn[index][0])
+        error_bands.append((drawn[start][0], end_t))
+        index += 1
+    return step_paths, gaps, fail_spans, error_bands
+
+
+def _rc_x_ticks_html(t0: float, span: float, x_of) -> str:
+    """X gridlines and relative-time tick labels."""
+    x_ticks = []
+    x_step = _nice_step(span, 6)
+    x_dec = _tick_decimals(x_step)
+    count = int(span / x_step)
+    for i in range(count + 1):
+        t_rel = i * x_step
+        tick_x = x_of(t0 + t_rel)
+        anchor = "start" if i == 0 else ("end" if i == count else "middle")
+        x_ticks.append(
+            f'<line class="rc-grid" x1="{tick_x:.1f}" y1="{RC_Y1}" '
+            f'x2="{tick_x:.1f}" y2="{RC_Y0}"/>'
+            f'<text class="rc-tick" x="{tick_x:.1f}" y="{RC_Y0 + 14}" '
+            f'text-anchor="{anchor}">{t_rel:.{x_dec}f}</text>')
+    return "".join(x_ticks)
+
+
+def _rc_y_values(y_top: float) -> tuple[list, bool]:
+    """Y tick values: every integer for 4-bit counters, nice steps otherwise."""
+    if y_top <= RC_DISCRETE_Y_MAX:
+        return [(float(v), str(v)) for v in range(int(y_top) + 1)], True
+    y_step = _nice_step(y_top, 5)
+    y_dec = _tick_decimals(y_step)
+    values = []
+    value = 0.0
+    while value <= y_top + 1e-9:
+        shown = int(value) if float(value).is_integer() else value
+        values.append((value, f"{shown:.{y_dec}f}"))
+        value += y_step
+    return values, False
+
+
+def _rc_y_ticks_html(y_top: float, y_of) -> str:
+    """Y gridlines and value tick labels."""
+    values, dense = _rc_y_values(y_top)
+    cls = "rc-tick rc-tick-dense" if dense else "rc-tick"
+    y_ticks = []
+    for value, label in values:
+        ty = y_of(value)
+        y_ticks.append(
+            f'<line class="rc-grid" x1="{RC_X0}" y1="{ty:.1f}" '
+            f'x2="{RC_X1}" y2="{ty:.1f}"/>'
+            f'<text class="{cls}" x="{RC_X0 - 6}" y="{ty + 3:.1f}" '
+            f'text-anchor="end">{label}</text>')
+    return "".join(y_ticks)
+
+
+def _rc_error_dots_html(fail_pts: list, x_of, y_of,
+                        signal_name: str) -> str:
+    """Red dots for failing samples (uniformly thinned above the cap)."""
+    sig = escape(signal_name) if signal_name else ""
+    return "".join(
+        f'<circle class="rc-err-dot" cx="{x_of(t):.1f}" cy="{y_of(v):.1f}" r="4" '
+        f'data-cat="{escape(cat) if cat else "异常"}">'
+        f'<title>{sig} · t={t:.6f}s · value={v} · '
+        f'{escape(cat) if cat else "异常"}</title>'
+        f'</circle>'
+        for t, v, cat in fail_pts
+    )
+
+
+# pylint: disable=too-many-locals
 def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
                      signal_name: str = "") -> str:
-    """One RC signal's SVG line chart: value over precise time, errors highlighted."""
+    """One RC signal's step chart: held values, samples, errors, gap breaks."""
     if not points:
         return ""
 
@@ -227,43 +342,15 @@ def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
     def y_of(v: float) -> float:
         return RC_Y0 - (v / y_top) * (RC_Y0 - RC_Y1)
 
-    # Pass points are min/max-decimated (keeps the sawtooth envelope); error
-    # points are always drawn, uniformly thinned only when enormous.
     pass_pts, fail_pts = split_trend_points(points)
-    drawn = sorted(minmax_decimate(pass_pts, RC_MAX_POINTS)
-                   + [(t, v) for t, v, _ in fail_pts], key=lambda p: p[0])
+    drawn = sorted(
+        [(t, v, True) for t, v in minmax_decimate(pass_pts, RC_MAX_POINTS)]
+        + [(t, v, False) for t, v, _ in fail_pts], key=lambda p: p[0])
+    step_paths, gaps, fail_spans, error_bands = _rc_step_geometry(
+        drawn, x_of, y_of)
+    x_ticks = _rc_x_ticks_html(t0, span, x_of)
+    y_ticks = _rc_y_ticks_html(y_top, y_of)
 
-    # Axes: gridlines + tick labels (x = precise time relative to t0,
-    # positions span [t0, t0+span]; y = value)
-    x_ticks = []
-    x_step = _nice_step(span, 6)
-    x_dec = _tick_decimals(x_step)
-    i, n = 0, int(span / x_step)
-    while i <= n:
-        t_rel = i * x_step
-        tick_x = x_of(t0 + t_rel)
-        anchor = "start" if i == 0 else ("end" if i == n else "middle")
-        x_ticks.append(
-            f'<line class="rc-grid" x1="{tick_x:.1f}" y1="{RC_Y1}" '
-            f'x2="{tick_x:.1f}" y2="{RC_Y0}"/>'
-            f'<text class="rc-tick" x="{tick_x:.1f}" y="{RC_Y0 + 14}" '
-            f'text-anchor="{anchor}">{t_rel:.{x_dec}f}</text>')
-        i += 1
-
-    y_ticks = []
-    y_step = _nice_step(y_top, 5)
-    y_dec = _tick_decimals(y_step)
-    v = 0.0
-    while v <= y_top + 1e-9:
-        yv = int(v) if float(v).is_integer() else v
-        y_ticks.append(
-            f'<line class="rc-grid" x1="{RC_X0}" y1="{y_of(v):.1f}" '
-            f'x2="{RC_X1}" y2="{y_of(v):.1f}"/>'
-            f'<text class="rc-tick" x="{RC_X0 - 6}" y="{y_of(v) + 3:.1f}" '
-            f'text-anchor="end">{yv:.{y_dec}f}</text>')
-        v += y_step
-
-    # max-valid reference line (values above it are invalid)
     threshold = ""
     if max_valid and 0 < max_valid < y_top:
         ty = y_of(max_valid)
@@ -273,45 +360,66 @@ def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
             f'<text class="rc-thr-label" x="{RC_X1}" y="{ty - 3:.1f}" '
             f'text-anchor="end">max_valid {max_valid}</text>')
 
-    pts_attr = " ".join(f"{x_of(t):.2f},{y_of(v):.2f}" for t, v in drawn)
-    # Valid sample points ride the polyline as vertex markers only when the
-    # drawn count fits (one shared <defs> marker, see _RC_MARKER_DEFS);
-    # dense charts draw a clean line and rely on the crosshair hover.
-    markers = ""
-    if 1 < len(drawn) <= RC_MARKER_LIMIT:
-        markers = (' marker-start="url(#rc-pt)" marker-mid="url(#rc-pt)"'
-                   ' marker-end="url(#rc-pt)"')
-    line = f'<polyline class="rc-line" points="{pts_attr}"{markers}/>' if len(drawn) > 1 else ""
+    bands = ""
+    for start_t, end_t in error_bands:
+        bx = min(x_of(start_t), RC_X1 - 2.0)
+        width = max(2.0, min(RC_X1 - bx, x_of(end_t) - bx))
+        bands += (f'<rect class="rc-err-band" x="{bx:.1f}" y="{RC_Y1}" '
+                  f'width="{width:.1f}" height="{RC_Y0 - RC_Y1}"/>')
+
+    gap_html = ""
+    for start_t, end_t, hold_v in gaps:
+        gap_html += (
+            f'<line class="rc-gap" x1="{x_of(start_t):.1f}" '
+            f'y1="{y_of(hold_v):.1f}" x2="{x_of(end_t):.1f}" '
+            f'y2="{y_of(hold_v):.1f}">'
+            f'<title>无帧间隔 {end_t - start_t:.3f}s</title></line>')
+
     if len(drawn) == 1:
-        t, v = drawn[0]
-        line = f'<circle cx="{x_of(t):.1f}" cy="{y_of(v):.1f}" r="4" fill="#3987e5" ' \
-               f'stroke="#16213e" stroke-width="2"/>'
+        line = ""
+        if drawn[0][2]:
+            line = (f'<circle class="rc-sample-dot rc-sample-single" '
+                    f'cx="{x_of(drawn[0][0]):.1f}" '
+                    f'cy="{y_of(drawn[0][1]):.1f}" r="4"/>')
+    else:
+        line = "".join(
+            f'<path class="rc-line" d="{path_d}"/>' for path_d in step_paths)
+
+    fail_html = "".join(
+        f'<line class="rc-step-fail" x1="{x_of(start_t):.1f}" '
+        f'y1="{y_of(v):.1f}" x2="{x_of(end_t):.1f}" '
+        f'y2="{y_of(v):.1f}"/>'
+        for start_t, v, end_t in fail_spans)
+
+    sample_html = ""
+    if 1 < len(drawn) <= RC_SAMPLE_DOT_LIMIT:
+        sample_html = "".join(
+            f'<circle class="rc-sample-dot" cx="{x_of(t):.1f}" '
+            f'cy="{y_of(v):.1f}" r="2.6"/>'
+            for t, v, ok in drawn if ok)
+    dots = _rc_error_dots_html(fail_pts, x_of, y_of, signal_name)
+    # Hidden polyline of the drawn samples: the hover script binary-searches it
+    # without parsing the step path's H/V commands.
+    data_pts = " ".join(
+        f"{x_of(t):.2f},{y_of(v):.2f}" for t, v, _ in drawn)
 
     sig = escape(signal_name) if signal_name else ""
     sig_attr = f' data-sig="{sig}"' if sig else ""
-    dots = "".join(
-        f'<circle class="rc-err-dot" cx="{x_of(t):.1f}" cy="{y_of(v):.1f}" r="4" '
-        f'data-cat="{escape(cat) if cat else "异常"}">'
-        f'<title>{sig} · t={t:.6f}s · value={v} · '
-        f'{escape(cat) if cat else "异常"}</title>'
-        f'</circle>'
-        for t, v, cat in fail_pts
-    )
-
     # Hover handlers are bound by the page script after load — inline
     # attributes would fire during the (long) parse of a big report, before
     # the script defines them, spamming the console with ReferenceErrors.
     return (f'<svg class="rc-svg" viewBox="0 0 1000 250" '
             f'data-t0="{t0:.6f}" data-tspan="{span:.6f}" data-vmax="{y_top}"'
             f'{sig_attr}>'
-            f'<text class="rc-tick" x="{RC_X0 - 6}" y="{RC_Y1 - 4}" '
-            f'text-anchor="end">值</text>'
             f'<text class="rc-tick" x="{RC_X1}" y="{RC_Y0 + 26}" '
             f'text-anchor="end">t/s</text>'
-            f'{"".join(y_ticks)}{"".join(x_ticks)}'
-            f'{threshold}'
-            f'<line class="rc-axis" x1="{RC_X0}" y1="{RC_Y0}" x2="{RC_X1}" y2="{RC_Y0}"/>'
-            f'{line}{dots}'
+            f'{y_ticks}{x_ticks}{bands}{threshold}'
+            f'<line class="rc-axis" x1="{RC_X0}" y1="{RC_Y0}" '
+            f'x2="{RC_X1}" y2="{RC_Y0}"/>'
+            f'<line class="rc-axis" x1="{RC_X0}" y1="{RC_Y1}" '
+            f'x2="{RC_X0}" y2="{RC_Y0}"/>'
+            f'{gap_html}{line}{fail_html}{sample_html}{dots}'
+            f'<polyline class="rc-data" points="{data_pts}"/>'
             f'<line class="rc-crosshair" x1="0" y1="{RC_Y1}" x2="0" y2="{RC_Y0}"/>'
             f'</svg>')
 
@@ -377,15 +485,18 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
       <div class="rc-chart-body">
         {svg}
         <div class="rc-readout"></div>
-        <div class="rc-chart-note">t0 = {points[0][0]:.6f}s · span {span:.6f}s</div>
+        <div class="rc-chart-note">t0 = {points[0][0]:.6f}s · span {span:.6f}s
+          · 阶梯线保持至下一帧 · 圆点 = 每帧采样 · 红色 = 异常帧 · 虚线 = 无帧间隔</div>
       </div>
     </div>""")
 
     if not cards:
         return ""
-    return (f'<div class="rc-charts">{_RC_MARKER_DEFS}'
+    return (f'<div class="rc-charts">'
             f'<div class="rc-charts-head">'
             f'<h2>Rolling Counter 趋势</h2>'
+            f'<span class="rc-charts-hint">阶梯线：按帧跳变 · '
+            f'异常按帧标红</span>'
             f'<button id="rcChartsToggle" class="rc-toggle" type="button" '
             f'aria-pressed="false" onclick="toggleRcCharts()">查看趋势图</button>'
             f'</div>'

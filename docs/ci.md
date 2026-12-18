@@ -31,7 +31,7 @@ canvouch run -c config.json --sarif canvouch.sarif
 canvouch run -c config.json --baseline previous.json
 
 # `verify` writes it directly:
-canvouch verify -d dbc/ -t trace.blf --output json --json-file previous.json
+canvouch verify --dbc dbc/ --trace trace.blf --output json --json-file previous.json
 ```
 
 `--junit-xml` and `--sarif` work on both `canvouch run` and `canvouch verify`.

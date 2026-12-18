@@ -12,7 +12,12 @@ from __future__ import annotations
 
 import pytest
 
+from crc_checker.core.models import CRCRange
+from crc_checker.crc.presets import get_preset
 from crc_checker.dbc.models import DBCProtectionMap, MessageProtection, SignalInfo
+from crc_checker.protect.checksum import CRCVerifier
+from crc_checker.protect.rolling_counter import RollingCounterVerifier
+from crc_checker.report.html import write_html
 from crc_checker.trace.reader import CanFrame
 from crc_checker.verify.cancellation import CancellationToken, VerificationCancelled
 from crc_checker.verify.engine import VerifyEngine
@@ -43,6 +48,52 @@ class _Reader:  # pylint: disable=too-few-public-methods
     def frames(self):
         """Yield the preset frames (TraceReader interface)."""
         yield from self._frames
+
+
+class TestDuplicateTimestamps:
+    """Two distinct frames sharing a timestamp must stay separate."""
+
+    def test_duplicate_timestamp_frames_keep_own_payloads(self, tmp_path):
+        """Each verdict points at its own frame payload and HTML section."""
+        pm = DBCProtectionMap()
+        prot = MessageProtection(frame_id=0x100, frame_name="Msg", dlc=8)
+        prot.pair_suffix = "Msg"
+        prot.checksum_signal = SignalInfo(name="Msg_CRC", start_bit=0, length=8)
+        prot.crc_params = get_preset("CRC8/SAE-J1850-ZERO")
+        prot.crc_range = CRCRange(mode="exclude_crc")
+        pm.messages = {0x100: [prot]}
+        frames = [
+            CanFrame(timestamp=1.0, arbitration_id=0x100, dlc=8, data=bytes(8)),
+            CanFrame(timestamp=1.0, arbitration_id=0x100, dlc=8,
+                     data=b"\xaa" * 8),
+        ]
+        report = VerifyEngine(pm, algorithms=[CRCVerifier()]).run(_Reader(frames))
+        assert [verdict.frame_index for verdict in report.verdicts] == [1, 2]
+        assert report.get_frame_data(1.0, 0x100, 0, 1) == bytes(8)
+        assert report.get_frame_data(1.0, 0x100, 0, 2) == b"\xaa" * 8
+
+        path = tmp_path / "report.html"
+        write_html(report, str(path))
+        assert path.read_text(encoding="utf-8").count('class="frame-section') == 2
+
+    def test_duplicate_timestamp_rc_episode_keeps_first_failure_payload(self):
+        """A folded RC episode keeps the frame it started on, not the last one."""
+        pm = DBCProtectionMap()
+        prot = MessageProtection(frame_id=0x100, frame_name="Msg", dlc=8)
+        prot.pair_suffix = "Msg"
+        prot.rolling_counter_signal = SignalInfo(
+            name="Msg_Cnt", start_bit=0, length=8)
+        pm.messages = {0x100: [prot]}
+        frames = [CanFrame(timestamp=1.0, arbitration_id=0x100, dlc=8,
+                           data=bytes(8)) for _ in range(3)]
+        report = VerifyEngine(
+            pm, algorithms=[RollingCounterVerifier()]).run(_Reader(frames))
+        assert {v.frame_index for v in report.verdicts} == {1, 2}
+        folded = next(v for v in report.verdicts if v.frame_index == 2)
+        assert folded.repeat_count == 2
+        assert report.get_frame_data(1.0, 0x100, 0, 1) == bytes(8)
+        assert report.get_frame_data(1.0, 0x100, 0, 2) == bytes(8)
+        assert report.get_frame_data(1.0, 0x100, 0, 3) is None
 
 
 class TestDlcGate:

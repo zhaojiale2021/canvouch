@@ -292,12 +292,67 @@ class TestHtmlTrendCharts:
         assert 'data-sig="ACC_1_Counter"' in html
         assert "ACC_1_Counter · t=" in html   # error dot <title>
 
-    def test_valid_sample_points_via_markers(self):
-        """Pass points ride the polyline as vertex markers (one shared defs)."""
+    def test_valid_sample_points_rendered_as_dots(self):
+        """Sparse charts draw one dot per passing sample (no shared marker)."""
         html = self._render(self._report([0, 1, 2, 3, 4, 5]))
-        assert 'marker-mid="url(#rc-pt)"' in html
-        assert '<marker id="rc-pt"' in html
-        assert 'markerUnits="userSpaceOnUse"' in html
+        assert 'class="rc-sample-dot"' in html
+        assert html.count('class="rc-sample-dot"') == 6
+        assert "marker-mid" not in html
+
+    def test_step_chart_uses_hv_transitions(self):
+        """The counter holds its value and jumps at the next frame (H/V)."""
+        points = [(float(i), v, True, "") for i, v in enumerate([0, 2, 2, 5])]
+        svg = _render_rc_chart(points, 14, 15)
+        match = re.search(r'<path class="rc-line" d="([^"]+)"', svg)
+        assert match
+        assert " H " in f" {match.group(1)} "
+        assert " V " in f" {match.group(1)} "
+        assert " L " not in f" {match.group(1)} "
+
+    def test_discrete_y_ticks_for_4bit_counter(self):
+        """4-bit counter labels every integer value 0..15 on the Y axis."""
+        points = [(float(i), i % 16, True, "") for i in range(16)]
+        svg = _render_rc_chart(points, 14, 15)
+        labels = re.findall(
+            r'<text class="rc-tick rc-tick-dense"[^>]*>([^<]+)</text>', svg)
+        assert labels == [str(v) for v in range(16)]
+
+    def test_wide_counter_uses_nice_y_ticks(self):
+        """An 8-bit counter keeps sparse nice-step Y ticks."""
+        points = [(float(i), i * 20, True, "") for i in range(10)]
+        svg = _render_rc_chart(points, 250, 255)
+        assert "rc-tick-dense" not in svg
+        assert ">200</text>" in svg
+
+    def test_missing_frame_gap_is_dashed(self):
+        """A long sample gap breaks the step line and draws a dashed hold."""
+        times = [0.0, 1.0, 2.0, 3.0, 40.0, 41.0, 42.0]
+        points = [(t, i % 15, True, "") for i, t in enumerate(times)]
+        svg = _render_rc_chart(points, 14, 15)
+        assert 'class="rc-gap"' in svg
+        assert "无帧间隔 37.000s" in svg
+        paths = re.findall(r'<path class="rc-line" d="([^"]+)"', svg)
+        assert len(paths) == 2
+
+    def test_error_episode_gets_band_and_red_step(self):
+        """Consecutive failures merge into one band + red held segments."""
+        points = [
+            (0.0, 0, True, ""), (1.0, 1, True, ""),
+            (2.0, 1, False, "STALE"), (3.0, 1, False, "STALE"),
+            (4.0, 1, False, "STALE"), (5.0, 2, True, ""),
+        ]
+        svg = _render_rc_chart(points, 14, 15)
+        assert svg.count('class="rc-err-band"') == 1
+        assert svg.count('class="rc-step-fail"') == 3
+        assert svg.count('class="rc-err-dot"') == 3
+
+    def test_dense_chart_skips_pass_dots(self):
+        """Dense charts keep the step path and error dots without dot flood."""
+        values = [i % 15 for i in range(500)]
+        points = [(float(i), v, True, "") for i, v in enumerate(values)]
+        svg = _render_rc_chart(points, 14, 15)
+        assert 'class="rc-line"' in svg
+        assert "rc-sample-dot" not in svg
 
     def test_error_chart_expanded_clean_collapsed(self):
         """Charts with errors start expanded; clean ones stay collapsed."""
@@ -307,9 +362,9 @@ class TestHtmlTrendCharts:
         assert 'rc-chart-card collapsed' in clean    # collapsed (no errors)
 
     def test_decimation_keeps_envelope(self):
-        """5000 pass points → polyline vertices capped near RC_MAX_POINTS."""
+        """5000 pass points → drawn samples capped near RC_MAX_POINTS."""
         html = self._render(self._report([i % 15 for i in range(5000)]))
-        match = re.search(r'<polyline class="rc-line" points="([^"]+)"', html)
+        match = re.search(r'<polyline class="rc-data" points="([^"]+)"', html)
         assert match
         n = len(match.group(1).split())
         assert 100 <= n <= 1010

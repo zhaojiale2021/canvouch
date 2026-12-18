@@ -26,6 +26,7 @@ data. `canvouch presets` prints the same status.
 | 2 | CRC8/H2F | `CRC(1) \| counter low nibble + payload`; `DataIDList[counter]` appended | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
 | 4 | CRC32/AUTOSAR | `length(2) \| counter(2) \| DataID(4) \| CRC(4)`; DataID is explicit | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
 | 5 | CRC16/CCITT | DataID appended, CRC byte-swapped, 0..56 byte range | captured traces | project traces |
+| 5 radar (`p05r`) | CRC16/CCITT | CRC big-endian bytes 0..1, counter byte 2; CRC input payload 3..63, counter trailer, DataID high byte first | captured frames | vendor radar layout |
 | 6 | CRC16/CCITT | `CRC(2) \| length(2) \| counter(1)`; DataID appended high byte first | AUTOSAR reference vectors | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
 | 7 | CRC64/AUTOSAR | `CRC(8) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example | [zariiii9003/autosar-e2e](https://github.com/zariiii9003/autosar-e2e) |
 | 8 | CRC32/AUTOSAR | `CRC(4) \| length(4) \| counter(4) \| DataID(4)`; DataID is explicit | reference vectors + synthetic example | [handohun/autosar-e2e](https://github.com/handohun/autosar-e2e) |

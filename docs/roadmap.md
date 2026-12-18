@@ -14,7 +14,7 @@ it, and compare runs over time.
 | --- | --- | --- |
 | Input | DBC (single/list/merge, per-channel selection), BLF/ASC/MF4/MDF4/TRC/CSV/LOG/SQLite traces (MDF3 rejected with a clear error), DataID `.xlsx`/`.xls`/JSON | High |
 | Signal discovery | Prefix/suffix regexes, bus markers, indexed instances, block-counter exclusion, custom YAML | High |
-| Algorithms | E2E P1/1A (BOTH/ALT/LOW/NIBBLE)/P2/P4/P5/P6/P7/P8/P11 (BOTH/NIBBLE)/P22, CRC8/16/32/64 presets, SUM8, SUM8/XOR-FF, XOR8/SEED, custom params, DBC-comment classification, per-message overrides/profiles | High |
+| Algorithms | E2E P1/1A (BOTH/ALT/LOW/NIBBLE)/P2/P4/P5 (incl. radar `p05r`)/P6/P7/P8/P11 (BOTH/NIBBLE)/P22, CRC8/16/32/64 presets, SUM8, SUM8/XOR-FF, XOR8/SEED, XOR8/NIBBLE, custom params, DBC-comment classification, per-message overrides/profiles | High |
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes, dropped-frame tolerance (`rc.max_gap`), timeout/cycle resync | High |
 | Output | Sample-aware CLI summary (`--group-by signal|frame`, `--show-all` raw), JSON (`schema_version: 1`), JUnit XML / SARIF / baseline, single self-contained HTML with byte highlighting, per-channel coverage, RC trend charts, embedded on-demand pagination, cross-page search | High |
 | Web | Project mode with copyable agent prompt, sample traces, E2E lab, single-file paginated reports, async jobs, cancel, token gate, upload caps, coverage table, run history + compare, version panel | High |
@@ -47,7 +47,7 @@ All items below are shipped; regression tests cover each behaviour.
 | ✅ **`canvouch validate-config`** | Users discover config errors only after a full trace run | Loads a config, resolves paths, checks workbook sheets/mappings/output dirs, prints per-section diagnostics, exits non-zero on error; no trace parsing |
 | ✅ **`inspect --config` / `explain`** | `inspect` only showed signal positions, not the algorithm/range/DataID that will actually run | Prints per message: algorithm, profile, CRC range, DataID value/source, skip reason, counter limit |
 | ✅ **Config error messages** | Nested type errors used to reach the worker and surface as a 500 | Every schema-shaped field is type-checked at load time with the offending key named |
-| ✅ **Report split notice** | Split parts (`_p2.html`…) were silent | CLI prints every written part |
+| ✅ **Single-file paginated report** | Split parts (`_p2.html`…) had to be copied and opened separately | All pages embedded in one HTML (gzip+base64), rendered on demand, cross-page search; no sibling files |
 | ✅ **Docs drift** | Pylint version, CI matrix, JSON output and validation wording were stale | README/zh/CONTRIBUTING updated to match `requirements.txt` and `ci.yml` |
 
 ## Shipped — v0.4 (2026-12-08): onboarding, CI and coverage

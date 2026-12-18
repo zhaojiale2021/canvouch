@@ -188,9 +188,10 @@ HTML 报告始终是**一个自包含文件**（不截断数据）：大报告�
 任务状态登记仅保存在当前进程且有界；部署必须使用单 worker，以便状态查询、取消和报告下载命中同一进程。
 
 
-`check_*` 是逐帧采样口径（与 CLI/HTML 报告一致）；`total_verdicts`/`fail_count`
-是折叠后的 verdict 口径。`trace_truncated` 表示 trace 因帧上限被截断，
-`frames_truncated` 只表示结果页的报文表被截到 500 行。
+`check_total` / `check_pass` / `check_fail` 与 `fail_count` / `pass_count` 都是逐帧
+采样口径（与 CLI/HTML 报告一致）；`total_verdicts` 与折叠后的 `failures` 列表是
+verdict 口径。`trace_truncated` 表示 trace 因帧上限被截断，`frames_truncated` 只表示
+结果页的报文表被截到 500 行。
 
 序列化上限：失败明细每条 trace 最多 2000 行、报文最多 500 个、每个报文的信号最多
 50 个（超出时 `*_truncated: true`，完整内容以上面的 HTML 报告为准）。
@@ -257,12 +258,13 @@ body 与 `/api/verify` 相同（任务状态提交），使用 `GET /api/jobs/{j
 | 码 | 场景 |
 |----|------|
 | 404 | 未知 `project_id`；`run_id`/对比记录不存在或报告已过期 |
-| 400 | 空文件、文件类型不支持、帧数上限不是整数、trace 解析失败 |
+| 400 | 空文件、文件类型不支持、帧数上限不是整数或其他参数错误、上传文件无法保存 |
 | 401 | 设置了 `CANVOUCH_API_TOKEN` 但请求缺少/带错 token |
 | 413 | 单文件超过 `CANVOUCH_MAX_UPLOAD_MB`，或单次请求合计超过 `CANVOUCH_MAX_REQUEST_MB` |
 | 411 | 上传接口缺少 `Content-Length`（不接受分块传输） |
 
-错误体沿用 FastAPI 的 `{"detail": "..."}`。
+错误体沿用 FastAPI 的 `{"detail": "..."}`。trace 解析失败发生在后台任务里：提交返回
+`202`，随后 `GET /api/jobs/{job_id}` 的 `status` 为 `failed`，`error` 给出解析错误。
 
 ## 运行产物
 

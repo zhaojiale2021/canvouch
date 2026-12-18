@@ -182,66 +182,108 @@ onMounted(load)
 </script>
 
 <style scoped>
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.card-head .muted {
-  margin-left: auto;
-}
 .compare-bar {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.012);
 }
+
 .run-select {
-  width: 280px;
+  width: 300px;
+  max-width: 100%;
 }
+
 .history-table-wrap,
 .compare-result {
   overflow-x: auto;
 }
+
 .history-table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.history-table th,
+
+.history-table th {
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--cv-muted);
+  border-bottom: 1px solid var(--cv-border);
+  white-space: nowrap;
+}
+
 .history-table td {
   text-align: left;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--el-border-color-extra-light);
   overflow-wrap: anywhere;
+  color: var(--cv-text-soft);
 }
+
+.history-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
 .compare-result {
-  margin-top: 14px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--cv-border);
 }
+
 .compare-counts {
   display: flex;
-  gap: 14px;
-  margin-bottom: 8px;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
   font-size: 12px;
 }
+
+.count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.1);
+}
+
 .count.fail,
 .fail {
-  color: var(--el-color-danger);
+  color: var(--cv-danger);
 }
+
 .count.pass,
 .pass {
-  color: var(--el-color-success);
+  color: var(--cv-success);
 }
+
+.count.fail {
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.count.pass {
+  background: rgba(52, 211, 153, 0.12);
+}
+
 @media (max-width: 720px) {
   .card-head {
     align-items: flex-start;
-    flex-wrap: wrap;
   }
+
   .card-head .muted {
     width: 100%;
     margin-left: 0;
   }
+
   .run-select {
     width: 100%;
   }

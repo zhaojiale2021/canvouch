@@ -49,6 +49,8 @@ canvouch presets
 canvouch inspect examples/example/dbc/network.dbc
 canvouch validate-config examples/example/config.json
 canvouch explain -c examples/example/config.json
+canvouch infer -t examples/example/trace/example.blf
+canvouch discover -c examples/example/config.json -t examples/example/trace/example.blf
 ```
 
 预期结果：280 帧、560 项校验、100% 通过。
@@ -130,8 +132,8 @@ Profile 画廊、可编辑字节网格、protect/verify 和 CRC 逐步寄存器�
 | 需求 | 工具提供 |
 | --- | --- |
 | **自动识别保护信号** | 前缀（`Checksum_*`、`CRC_*`）与后缀（`*_CRC`、`*_Counter`）、多 E2E 实例、传感器总线标记、BlockCounter 排除 —— 全部由 YAML 正则驱动 |
-| **E2E Profile 校验** | Profile 5（CRC16/CCITT，DataID 追加，字节交换）、Profile 1/1A BOTH/ALT/LOW/NIBBLE（CRC8/SAE-J1850-ZERO）、Profile 2（CRC8/H2F，16 字节 DataIDList 按计数器索引）、Profile 4（CRC32/AUTOSAR，显式 DataID）、Profile 6（CRC16/CCITT，DataID 高字节在前追加）、Profile 7（CRC64/AUTOSAR，显式 32 位 DataID）、Profile 8（CRC32/AUTOSAR，显式 4/4/4/4 头）、Profile 11 BOTH/NIBBLE、Profile 22（CRC8/H2F + DataIDList）；其余 Profile 号会被跳过而不是猜测 |
-| **非 CRC 校验和** | SUM8、SUM8/XOR-FF、XOR8/SEED，可按 DBC 注释逐报文选择 |
+| **E2E Profile 校验** | Profile 5（CRC16/CCITT，DataID 追加，字节交换）及雷达变体 `p05r`（计数器字节作为 trailer，DataID 高字节在前）、Profile 1/1A BOTH/ALT/LOW/NIBBLE（CRC8/SAE-J1850-ZERO）、Profile 2（CRC8/H2F，16 字节 DataIDList 按计数器索引）、Profile 4（CRC32/AUTOSAR，显式 DataID）、Profile 6（CRC16/CCITT，DataID 高字节在前追加）、Profile 7（CRC64/AUTOSAR，显式 32 位 DataID）、Profile 8（CRC32/AUTOSAR，显式 4/4/4/4 头）、Profile 11 BOTH/NIBBLE、Profile 22（CRC8/H2F + DataIDList）；其余 Profile 号会被跳过而不是猜测 |
+| **非 CRC 校验和** | SUM8、SUM8/XOR-FF、XOR8/SEED、XOR8/NIBBLE，可按 DBC 注释逐报文选择 |
 | **多种 trace 格式** | BLF、ASC、MF4/MDF4、TRC、CSV、LOG、SQLite（MF4/MDF4 需要 `python-can[mf4]`） |
 | **大 trace** | 流式校验、CRC 引擎缓存、RC 趋势图抽稀、单 HTML 内嵌分页按需渲染（不截断数据） |
 | **CI 门禁** | `--fail-on-failure` / `--min-pass-rate`；帧上限截断一定会提示 |
@@ -155,7 +157,9 @@ Profile 画廊、可编辑字节网格、protect/verify 和 CRC 逐步寄存器�
 | `SUM8/XOR-FF` | 字节求和 `& 0xFF` 后再 `XOR 0xFF` | ✅ 已用实际数据验证 |
 | `XOR8/SEED` | 带常量 seed 的逐字节异或 | ✅ 已用实际数据验证 |
 | `SUM8` | 纯加和 `& 0xFF` | ✅ 已验证（更宽字段变体未验证） |
-| `CRC8/AUTOSAR`、`CRC8/H2F`、`CRC16/ARC`、`CRC16/MODBUS`、`CRC32/AUTOSAR`、`CRC32/ETHERNET`、`CRC64/AUTOSAR`、`XOR8` | — | ⚠️ 未用实际数据验证 |
+| `CRC8/H2F` | AUTOSAR E2E Profile 2 / 22 及 DBC 注释校验和 | ✅ 已用实际数据验证 |
+| `XOR8/NIBBLE` | 字节异或后折叠到单个半字节 | ✅ 已用实际数据验证 |
+| `CRC8/AUTOSAR`、`CRC16/ARC`、`CRC16/MODBUS`、`CRC32/AUTOSAR`、`CRC32/ETHERNET`、`CRC64/AUTOSAR`、`XOR8` | — | ⚠️ 未用实际数据验证 |
 
 详细说明与“转正”清单：[docs/supported-algorithms.md](../supported-algorithms.md)。
 
@@ -228,7 +232,7 @@ rolling_counter:
 | | `auto_classify` / `message_profiles` | 按 DBC 注释选算法或逐报文指定 Profile |
 | | `profiles` / `dataid_lists` | 按 Profile 覆盖及 Profile 2/22 DataID 列表 |
 | | `range_overrides` / `skip` | 逐报文范围 / 不校验的信号 |
-| `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` |
+| `range` | `mode` | `exclude_crc` / `full_payload` / `custom_range` / `segment`（校验信号所在的固定长度块，默认 8 字节） |
 | | `start_byte` / `end_byte` | `custom_range` 的起止字节（`-1` = 帧尾） |
 | `dataid` | `json` / `xlsx` | 预处理 JSON（快）或 Excel 源表 |
 | | `mapping` / `mapping_file` | DataID 列布局 |

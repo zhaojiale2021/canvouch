@@ -317,5 +317,6 @@ class CRCVerifier(ProtectionAlgorithm):
             crc_algorithm=params.name,
             e2e_status=e2e_status,
             channel=frame.channel,
+            frame_index=frame.frame_index,
             failure_field=failure_field,
         )
