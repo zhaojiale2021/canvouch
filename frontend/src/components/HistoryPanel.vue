@@ -188,10 +188,6 @@ onMounted(load)
   gap: 10px;
   flex-wrap: wrap;
   margin-bottom: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--cv-border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.012);
 }
 
 .run-select {
@@ -225,24 +221,24 @@ onMounted(load)
 .history-table td {
   text-align: left;
   padding: 9px 10px;
-  border-bottom: 1px solid var(--el-border-color-extra-light);
+  border-bottom: 1px solid var(--cv-border);
   overflow-wrap: anywhere;
   color: var(--cv-text-soft);
 }
 
 .history-table tbody tr:hover td {
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--cv-surface-2);
 }
 
 .compare-result {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px dashed var(--cv-border);
+  border-top: 1px solid var(--cv-border);
 }
 
 .compare-counts {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 10px;
   font-size: 12px;
@@ -252,8 +248,9 @@ onMounted(load)
   display: inline-flex;
   align-items: center;
   padding: 2px 10px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.1);
+  border-radius: 4px;
+  background: var(--cv-surface-3);
+  color: var(--cv-text-soft);
 }
 
 .count.fail,
@@ -267,11 +264,11 @@ onMounted(load)
 }
 
 .count.fail {
-  background: rgba(248, 113, 113, 0.12);
+  background: var(--cv-danger-soft);
 }
 
 .count.pass {
-  background: rgba(52, 211, 153, 0.12);
+  background: var(--cv-success-soft);
 }
 
 @media (max-width: 720px) {

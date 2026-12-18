@@ -2,7 +2,25 @@
   <el-card class="block" shadow="never" :aria-busy="projectLoading">
     <template #header>
       <div class="card-head">
-        <span class="step">1</span>
+        <svg
+          class="section-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5z"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M4 7.5 12 11l8-3.5M12 11v9"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          />
+        </svg>
         <span>选择项目</span>
         <span class="muted"
           >项目配置来自服务端扫描的 projects/ 目录，与 CLI
@@ -38,6 +56,34 @@
       <el-button
         size="small"
         plain
+        class="refresh-btn"
+        :loading="projectLoading"
+        :disabled="projectLoading || running"
+        title="重新扫描 projects/ 目录，新复制进来的项目无需重启服务"
+        aria-label="刷新项目列表"
+        @click="$emit('refresh')"
+      >
+        <svg
+          class="prompt-icon"
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        刷新
+      </el-button>
+      <el-button
+        size="small"
+        plain
         class="prompt-btn"
         @click="promptVisible = true"
       >
@@ -69,7 +115,8 @@
       </el-button>
     </div>
     <p class="agent-hint muted">
-      把需求交给 Agent：在 projects/ 下生成 config.json + DBC/trace
+      把需求交给 Agent：在 projects/ 下生成 config.json +
+      DBC/trace；复制新项目后点击「刷新」或切回本页即可，无需重启服务
     </p>
 
     <div
@@ -155,7 +202,7 @@ defineProps({
   running: { type: Boolean, default: false },
 })
 
-defineEmits(['update:projectId', 'sample'])
+defineEmits(['update:projectId', 'sample', 'refresh'])
 
 const promptVisible = ref(false)
 
@@ -199,6 +246,7 @@ function projectLabel(item) {
   max-width: 100%;
 }
 
+.refresh-btn,
 .prompt-btn {
   display: inline-flex;
   align-items: center;
@@ -208,9 +256,10 @@ function projectLabel(item) {
   border-color: var(--cv-border);
 }
 
+.refresh-btn:hover:not(.is-disabled),
 .prompt-btn:hover {
-  color: #8fb8ff;
-  border-color: rgba(79, 143, 247, 0.45);
+  color: var(--cv-accent-strong);
+  border-color: var(--cv-accent);
   background: var(--cv-accent-soft);
 }
 
@@ -239,7 +288,7 @@ function projectLabel(item) {
 .project-detail {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px dashed var(--cv-border);
+  border-top: 1px solid var(--cv-border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -260,7 +309,7 @@ function projectLabel(item) {
   align-items: baseline;
   padding: 5px 10px;
   border: 1px solid var(--cv-border);
-  border-radius: 8px;
+  border-radius: var(--cv-radius-sm);
   background: var(--cv-surface-2);
 }
 
@@ -299,8 +348,8 @@ function projectLabel(item) {
 }
 
 .sample-btn:hover:not(.is-disabled) {
-  color: #8fb8ff;
-  border-color: rgba(79, 143, 247, 0.45);
+  color: var(--cv-accent-strong);
+  border-color: var(--cv-accent);
   background: var(--cv-accent-soft);
 }
 
@@ -311,7 +360,7 @@ function projectLabel(item) {
 
   .card-head .muted {
     width: 100%;
-    margin-left: 34px;
+    margin-left: 0;
   }
 
   .project-select {

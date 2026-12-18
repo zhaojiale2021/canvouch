@@ -148,8 +148,109 @@ test('rcChartGeometry t0 很大时刻度仍在绘图区内(epoch trace)', () => 
     geo.xTicks.every((tick) => tick.x >= PLOT.x0 && tick.x <= PLOT.x1),
     JSON.stringify(geo.xTicks.map((t) => t.x)),
   )
-  // 标签是相对 t0 的时间
-  assert.equal(geo.xTicks[0].label, '0.0')
+  // 刻度标签是实际时间戳(epoch 秒,亚秒步长保留 3 位小数)
+  assert.equal(geo.xTicks[0].label, '1780499422.500')
+  assert.ok(
+    geo.xTicks.every((tick) => tick.label.startsWith('178049942')),
+    JSON.stringify(geo.xTicks.map((t) => t.label)),
+  )
+})
+
+test('rcChartGeometry x 刻度按实际时间戳对齐到步长整数倍', () => {
+  const geo = rcChartGeometry({
+    ...trend,
+    t0: 100.25,
+    tspan: 1.5,
+    points: [
+      [100.25, 0, 0, ''],
+      [101.75, 1, 0, ''],
+    ],
+  })
+  assert.deepEqual(
+    geo.xTicks.map((tick) => tick.label),
+    ['100.5', '101.0', '101.5'],
+  )
+  assert.equal(geo.xTicks[0].anchor, 'start')
+  assert.equal(geo.xTicks[geo.xTicks.length - 1].anchor, 'end')
+})
+
+test('rcChartGeometry 放大后只绘制视图内数据并裁剪区间', () => {
+  const points = []
+  for (let i = 0; i <= 100; i++)
+    points.push([
+      i,
+      i % 15,
+      i < 50 || i > 52 ? 0 : 1,
+      i < 50 || i > 52 ? '' : 'STALE',
+    ])
+  const geo = rcChartGeometry(
+    {
+      ...trend,
+      t0: 0,
+      tspan: 100,
+      points,
+      gaps: [[30, 45, 5]],
+      fail_steps: [[50, 2, 53]],
+      error_bands: [[50, 53]],
+    },
+    { start: 40, end: 60 },
+  )
+  assert.equal(geo.t0, 40)
+  assert.equal(geo.span, 20)
+  assert.deepEqual(
+    geo.xTicks.map((tick) => tick.label),
+    ['40', '45', '50', '55', '60'],
+  )
+  // 缺帧间隔 [30,45] 裁到 [40,45]
+  assert.equal(geo.gaps.length, 1)
+  close(geo.gaps[0].x1, PLOT.x0, 'clipped gap start')
+  close(geo.gaps[0].x2, xOf(45, 40, 20), 'clipped gap end')
+  assert.equal(geo.gaps[0].dt, 15)
+  // 失败区间完整落在视图内
+  assert.equal(geo.errorBands.length, 1)
+  close(geo.errorBands[0].x, xOf(50, 40, 20), 'band x')
+  close(
+    geo.errorBands[0].width,
+    xOf(53, 40, 20) - xOf(50, 40, 20),
+    'band width',
+  )
+  assert.equal(geo.failSteps.length, 1)
+  assert.equal(geo.errDots.length, 3)
+  assert.ok(geo.errDots.every((dot) => dot.t >= 40 && dot.t <= 60))
+  assert.ok(geo.xTicks.every((tick) => tick.x >= PLOT.x0 && tick.x <= PLOT.x1))
+})
+
+test('rcChartGeometry 放大到无采样区间时保持前值阶梯线', () => {
+  const geo = rcChartGeometry(
+    {
+      ...trend,
+      t0: 0,
+      tspan: 100,
+      points: [
+        [0, 1, 0, ''],
+        [60, 2, 0, ''],
+      ],
+      gaps: [],
+      fail_steps: [],
+      error_bands: [],
+    },
+    { start: 20, end: 40 },
+  )
+  assert.equal(geo.stepPaths.length, 1)
+  assert.equal(geo.sampleDots.length, 0)
+  const d = geo.stepPaths[0]
+  assert.ok(d.startsWith('M 44.0 '), d)
+  assert.ok(d.includes('H 984.0'), d)
+  assert.equal(geo.errDots.length, 0)
+})
+
+test('rcChartGeometry 放大范围超出数据时夹逼到数据边界', () => {
+  const geo = rcChartGeometry(
+    { ...trend, tspan: 0.1 },
+    { start: 999, end: 1001 },
+  )
+  assert.equal(geo.t0, 1000)
+  assert.equal(geo.viewEnd, 1000.1)
 })
 
 test('rcChartGeometry 缺帧间隔断开阶梯线并给虚线 hold', () => {
@@ -205,4 +306,77 @@ test('rcReadout 带信号名与错误类别', () => {
     rcReadout('ACC_1', 1001.16, 13, 'STALE'),
     'ACC_1 · t=1001.1600s · value=13 · STALE',
   )
+})
+
+test('rcChartGeometry 使用服务端全量序列的 gaps/fail_steps/error_bands', () => {
+  // 抽稀后的点间距很大,但服务端已算好没有缺帧间隔、两次独立失败、真实边界。
+  const geo = rcChartGeometry({
+    ...trend,
+    t0: 0,
+    tspan: 200,
+    points: [
+      [0, 0, 0, ''],
+      [100, 5, 0, ''],
+      [200, 9, 0, ''],
+    ],
+    gaps: [],
+    fail_steps: [[100, 5, 101]],
+    error_bands: [[100, 101]],
+  })
+  assert.equal(geo.gaps.length, 0)
+  assert.equal(geo.stepPaths.length, 1)
+  assert.equal(geo.failSteps.length, 1)
+  close(geo.failSteps[0].x1, xOf(100, 0, 200), 'server fail start')
+  close(geo.failSteps[0].x2, xOf(101, 0, 200), 'server fail end')
+  assert.equal(geo.errorBands.length, 1)
+  close(geo.errorBands[0].x, xOf(100, 0, 200), 'server band x')
+  close(
+    geo.errorBands[0].width,
+    xOf(101, 0, 200) - xOf(100, 0, 200),
+    'band width',
+  )
+})
+
+test('rcChartGeometry 服务端 gaps 断开阶梯线并限制失败覆盖', () => {
+  const geo = rcChartGeometry({
+    ...trend,
+    t0: 0,
+    tspan: 42,
+    points: [
+      [0, 0, 0, ''],
+      [3, 3, 1, 'STALE'],
+      [40, 4, 0, ''],
+      [42, 5, 0, ''],
+    ],
+    gaps: [[3, 40, 3]],
+    fail_steps: [],
+    error_bands: [[3, 3]],
+  })
+  assert.equal(geo.gaps.length, 1)
+  assert.equal(geo.stepPaths.length, 2)
+  assert.equal(geo.failSteps.length, 0)
+  assert.equal(geo.errorBands.length, 1)
+  assert.equal(geo.errorBands[0].width, 2)
+  close(geo.errorBands[0].x, xOf(3, 0, 42), 'clipped band x')
+})
+
+test('rcChartGeometry 回退路径不把失败画过缺帧间隔', () => {
+  const times = [0, 1, 2, 3, 40, 41, 42]
+  const geo = rcChartGeometry({
+    ...trend,
+    t0: 0,
+    tspan: 42,
+    points: times.map((t, i) => [
+      t,
+      i % 15,
+      i === 3 ? 1 : 0,
+      i === 3 ? 'STALE' : '',
+    ]),
+  })
+  assert.equal(geo.gaps.length, 1)
+  assert.equal(geo.stepPaths.length, 2)
+  assert.equal(geo.failSteps.length, 0)
+  assert.equal(geo.errorBands.length, 1)
+  assert.equal(geo.errorBands[0].width, 2)
+  close(geo.errorBands[0].x, xOf(3, 0, 42), 'gap-clipped band x')
 })
