@@ -32,7 +32,13 @@
       >
         <template v-for="tick in geo.yTicks" :key="'gy' + tick.y">
           <line class="rc-grid" x1="44" :y1="tick.y" x2="984" :y2="tick.y" />
-          <text class="rc-tick" x="38" :y="tick.y + 3" text-anchor="end">
+          <text
+            class="rc-tick"
+            :class="{ 'rc-tick-dense': tick.dense }"
+            x="38"
+            :y="tick.y + 3"
+            text-anchor="end"
+          >
             {{ tick.label }}
           </text>
         </template>
@@ -42,6 +48,15 @@
             {{ tick.label }}
           </text>
         </template>
+        <rect
+          v-for="(band, i) in geo.errorBands"
+          :key="'b' + i"
+          class="rc-err-band"
+          :x="band.x"
+          y="14"
+          :width="band.width"
+          height="196"
+        />
         <line
           v-if="geo.thresholdY !== null"
           class="rc-threshold"
@@ -60,26 +75,51 @@
           {{ geo.thresholdLabel }}
         </text>
         <line class="rc-axis" x1="44" y1="210" x2="984" y2="210" />
+        <line class="rc-axis" x1="44" y1="14" x2="44" y2="210" />
+        <line
+          v-for="(gap, i) in geo.gaps"
+          :key="'g' + i"
+          class="rc-gap"
+          :x1="gap.x1"
+          :y1="gap.y"
+          :x2="gap.x2"
+          :y2="gap.y"
+        >
+          <title>无帧间隔 {{ gap.dt.toFixed(3) }}s</title>
+        </line>
         <circle
-          v-if="geo.singlePoint"
-          :cx="singleX"
-          :cy="singleY"
+          v-if="geo.singlePoint && !geo.errDots.length"
+          class="rc-sample-dot rc-sample-single"
+          :cx="geo.singleX"
+          :cy="geo.singleY"
           r="4"
-          fill="#3987e5"
-          stroke="#16213e"
-          stroke-width="2"
         />
-        <polyline
-          v-else
+        <path
+          v-for="(d, i) in geo.stepPaths"
+          :key="'s' + i"
           class="rc-line"
-          :points="geo.linePoints"
-          marker-start="url(#rc-pt)"
-          marker-mid="url(#rc-pt)"
-          marker-end="url(#rc-pt)"
+          :d="d"
+        />
+        <line
+          v-for="(seg, i) in geo.failSteps"
+          :key="'f' + i"
+          class="rc-step-fail"
+          :x1="seg.x1"
+          :y1="seg.y"
+          :x2="seg.x2"
+          :y2="seg.y"
         />
         <circle
-          v-for="dot in geo.errDots"
-          :key="'e' + dot.x + '-' + dot.y"
+          v-for="(dot, i) in geo.sampleDots"
+          :key="'p' + i + '-' + dot.t"
+          class="rc-sample-dot"
+          :cx="dot.x"
+          :cy="dot.y"
+          r="2.6"
+        />
+        <circle
+          v-for="(dot, i) in geo.errDots"
+          :key="'e' + i + '-' + dot.t"
           class="rc-err-dot"
           :cx="dot.x"
           :cy="dot.y"
@@ -107,17 +147,18 @@
         {{ readout }}
       </div>
       <div class="rc-note mono">
-        t0 = {{ trend.t0.toFixed(6) }}s · span {{ trend.tspan.toFixed(6) }}s
+        t0 = {{ trend.t0.toFixed(6) }}s · span {{ trend.tspan.toFixed(6) }}s ·
+        阶梯线保持至下一帧
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-// 一张 RC 趋势折线图:几何在 rcChart.js(纯函数);悬停走 rAF 节流,
-// 最近点在按时间有序的 points 上二分查找(无逐次 DOM 扫描)。
+// 一张 RC 趋势阶梯图:几何在 rcChart.js(纯函数);悬停走 rAF 节流,
+// 按阶梯语义在有序 points 上二分找当前保持的采样点(无逐次 DOM 扫描)。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { PLOT, rcChartGeometry, rcNearest, rcReadout } from '../rcChart.js'
+import { PLOT, rcChartGeometry, rcSampleAt, rcReadout } from '../rcChart.js'
 
 const props = defineProps({
   trend: { type: Object, required: true },
@@ -137,19 +178,6 @@ watch(
 )
 
 const geo = computed(() => rcChartGeometry(props.trend))
-const singlePoint = computed(() => (props.trend.points || [])[0])
-const singleX = computed(() =>
-  singlePoint.value
-    ? ((singlePoint.value[0] - geo.value.t0) / geo.value.span) *
-        (PLOT.x1 - PLOT.x0) +
-      PLOT.x0
-    : 0,
-)
-const singleY = computed(() =>
-  singlePoint.value
-    ? PLOT.y0 - (singlePoint.value[1] / geo.value.vmax) * (PLOT.y0 - PLOT.y1)
-    : 0,
-)
 
 function onMove(evt) {
   if (raf) return
@@ -164,7 +192,7 @@ function onMove(evt) {
     const vx = ((clientX - rect.left) / rect.width) * 1000
     const t =
       geo.value.t0 + ((vx - PLOT.x0) / (PLOT.x1 - PLOT.x0)) * geo.value.span
-    const point = rcNearest(props.trend.points, t)
+    const point = rcSampleAt(props.trend.points, t)
     if (!point) return
     readout.value = rcReadout(props.trend.signal, point[0], point[1], point[3])
     crossX.value =
@@ -189,124 +217,186 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .trend-card {
-  background: var(--el-fill-color-darker);
-  border-radius: 8px;
+  background: var(--cv-surface-2);
+  border: 1px solid var(--cv-border);
+  border-radius: 12px;
   margin-bottom: 10px;
   overflow: hidden;
 }
+
 .trend-head {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 8px 14px;
+  padding: 10px 14px;
   border: 0;
-  background: var(--el-fill-color-dark);
-  color: inherit;
+  background: transparent;
+  color: var(--cv-text-soft);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
   user-select: none;
   font-size: 13px;
+  transition: background 0.15s ease;
 }
+
+.trend-head:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
 .trend-head:focus-visible {
-  outline: 2px solid var(--el-color-primary);
+  outline: 2px solid var(--cv-accent);
   outline-offset: -2px;
 }
+
 .trend-head .id {
   font-weight: 600;
+  color: var(--cv-text);
   min-width: 64px;
 }
+
 .trend-head .name {
   font-weight: 600;
+  color: var(--cv-text);
 }
+
 .trend-head .stats {
   margin-left: auto;
 }
+
 .arrow {
   transition: transform 0.2s;
-  color: var(--el-text-color-secondary);
+  color: var(--cv-muted);
   font-size: 11px;
 }
+
 .arrow.closed {
   transform: rotate(-90deg);
 }
+
 .trend-body {
   position: relative;
   padding: 10px 12px 4px;
 }
+
 .rc-svg {
   width: 100%;
   height: auto;
   display: block;
 }
+
 .rc-line {
   fill: none;
-  stroke: #3987e5;
+  stroke: var(--cv-accent);
   stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
+  stroke-linejoin: miter;
+  stroke-linecap: butt;
 }
+
+.rc-step-fail {
+  stroke: var(--cv-danger);
+  stroke-width: 2.4;
+}
+
+.rc-err-band {
+  fill: var(--cv-danger);
+  opacity: 0.1;
+}
+
+.rc-gap {
+  stroke: var(--cv-muted);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 4;
+}
+
+.rc-sample-dot {
+  fill: var(--cv-accent);
+  stroke: var(--cv-surface-2);
+  stroke-width: 1;
+}
+
+.rc-sample-single {
+  stroke-width: 2;
+}
+
 .rc-grid {
-  stroke: var(--el-border-color-lighter);
+  stroke: var(--el-border-color-extra-light);
   stroke-width: 1;
 }
+
 .rc-axis {
-  stroke: var(--el-border-color);
+  stroke: var(--cv-border-strong);
   stroke-width: 1;
 }
+
 .rc-tick {
-  fill: var(--el-text-color-secondary);
+  fill: var(--cv-muted);
   font-size: 10px;
-  font-family: 'SF Mono', Consolas, monospace;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+.rc-tick-dense {
+  font-size: 9px;
+}
+
 .rc-threshold {
-  stroke: #fab219;
+  stroke: var(--cv-warning);
   stroke-width: 1;
 }
+
 .rc-thr-label {
-  fill: var(--el-text-color-secondary);
+  fill: var(--cv-muted);
   font-size: 9px;
-  font-family: 'SF Mono', Consolas, monospace;
+  font-family: var(--font-mono);
 }
+
 .rc-err-dot {
-  fill: #e74c3c;
-  stroke: var(--el-fill-color-darker);
+  fill: var(--cv-danger);
+  stroke: var(--cv-surface-2);
   stroke-width: 2;
   cursor: default;
 }
+
 .rc-crosshair {
-  stroke: var(--el-text-color-secondary);
+  stroke: var(--cv-muted);
   stroke-width: 1;
 }
+
 .rc-readout {
   position: absolute;
   top: 16px;
   right: 20px;
   font-size: 11px;
-  background: var(--el-mask-color);
+  background: rgba(16, 21, 33, 0.92);
+  border: 1px solid var(--cv-border);
+  color: var(--cv-text);
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: 5px;
   white-space: nowrap;
   max-width: 80%;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  font-family: 'SF Mono', Consolas, monospace;
+  font-family: var(--font-mono);
 }
+
 .rc-note {
   font-size: 10px;
-  color: var(--el-text-color-secondary);
+  color: var(--cv-muted);
   padding: 2px 4px 6px;
 }
+
 .fail-text {
-  color: #e74c3c;
+  color: var(--cv-danger);
   font-weight: 600;
 }
+
 .pass-text {
-  color: #2ecc71;
+  color: var(--cv-success);
 }
+
 .tag-gap {
   margin-left: 6px;
 }

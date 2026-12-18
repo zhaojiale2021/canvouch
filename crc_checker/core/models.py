@@ -145,3 +145,6 @@ class CanFrame:
     is_fd: bool = False
     is_extended: bool = False
     channel: int = 0
+    # 1-based trace position assigned by VerifyEngine so verdicts from
+    # duplicate-timestamp frames keep their own payload/hex dump.
+    frame_index: int = 0

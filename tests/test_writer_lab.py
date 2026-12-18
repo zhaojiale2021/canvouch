@@ -157,6 +157,37 @@ def test_lab_protect_and_verify_p04(client):
     assert verified.json()["e2e_status"] == "Ok"
 
 
+def test_lab_p05_verify_uses_big_endian_crc(client):
+    """P05's swapped CRC is still a big-endian field on the wire."""
+    body = client.post("/api/e2e-lab", json={
+        "profile": "p05", "data": "1C CA 00 00 00 00 00 00",
+        "dataid": 0x1234, "action": "verify"}).json()
+    assert body["passed"] is True, body
+    assert body["expected"] == 0x1CCA
+    assert body["actual"] == 0x1CCA
+
+    protected = client.post("/api/e2e-lab", json={
+        "profile": "p05", "data": "00 00 00 00 00 00 00 00",
+        "dataid": 0x1234, "action": "protect"}).json()
+    verified = client.post("/api/e2e-lab", json={
+        "profile": "p05", "data": protected["output_hex"],
+        "dataid": 0x1234, "action": "verify"}).json()
+    assert verified["passed"] is True, verified
+
+
+def test_lab_p05r_verify_uses_big_endian_crc(client):
+    """P05R writes its 16-bit CRC big-endian in bytes 0..1."""
+    data = bytes.fromhex(
+        "a2b0450000000000000000000000000000000000000000000000000000000000"
+        "0000000000000000000000080000000000080400200000004000800800800800")
+    body = client.post("/api/e2e-lab", json={
+        "profile": "p05r", "data": data.hex(" "),
+        "dataid": 0x9240, "action": "verify"}).json()
+    assert body["passed"] is True, body
+    assert body["expected"] == 0xA2B0
+    assert body["actual"] == 0xA2B0
+
+
 def test_lab_p22_dataid_list(client):
     """P22 protect uses the supplied DataIDList."""
     response = client.post("/api/e2e-lab", json={

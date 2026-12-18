@@ -12,14 +12,22 @@ from crc_checker.dbc.models import MessageProtection, SignalInfo
 from crc_checker.protect.checksum import CRCVerifier, resolve_crc_range
 from crc_checker.protect.writer import expected_checksum, protect_payload
 
+_PROFILES = load_profiles({})
+
 
 class LabError(ValueError):
     """User-facing E2E lab input error (rendered as HTTP 400)."""
 
 
-_BIG_ENDIAN_CRC = frozenset({"p04", "p06", "p07", "p08"})
-_PROFILES = load_profiles({})
 _MAX_BYTES = 64
+
+
+# Multi-byte AUTOSAR CRC headers are transmitted big-endian (P05's byte_swap
+# reverses its little-endian CRC to the same wire layout); only 8-bit CRCs
+# are endian-neutral. Deriving from the width also covers p05/p05r.
+def _byte_order(profile) -> str:
+    """Multi-byte AUTOSAR CRC headers are big-endian; 8-bit ones are neutral."""
+    return "big_endian" if profile.crc_width > 8 else "little_endian"
 
 
 def profile_entries() -> list[dict]:
@@ -65,10 +73,6 @@ def _parse_hex(value: str) -> bytes:
 
 def _hex(data: bytes) -> str:
     return " ".join(f"{byte:02X}" for byte in data)
-
-
-def _byte_order(key: str) -> str:
-    return "big_endian" if key in _BIG_ENDIAN_CRC else "little_endian"
 
 
 def _layout(profile, crc_offset: int, length: int) -> dict:
@@ -131,7 +135,7 @@ def _build(request):
             raise LabError("DataIDList 必须是 16 个 0..255 的字节")
         dataid_list = bytes(request.dataid_list)
 
-    byte_order = _byte_order(request.profile)
+    byte_order = _byte_order(profile)
     cs_signal = SignalInfo(
         name="LAB_CRC", start_bit=crc_offset * 8,
         length=profile.crc_width, byte_order=byte_order)

@@ -115,6 +115,18 @@ class TestCatalog:
         blob = json.dumps(project.to_dict(), ensure_ascii=False)
         assert str(REPO_ROOT) not in blob
 
+    def test_auto_classify_without_preset_has_no_duplicate_label(self, tmp_path):
+        """auto_classify without a preset must not say 'from DBC comments' twice."""
+        project_dir = tmp_path / "oem" / "auto"
+        project_dir.mkdir(parents=True)
+        (project_dir / "config.json").write_text(json.dumps({
+            "dbc": "network.dbc",
+            "traces": ["trace.blf"],
+            "crc": {"auto_classify": True},
+        }), encoding="utf-8")
+        summary = scan_projects(tmp_path)[0].summary
+        assert summary["crc"] == "from DBC comments"
+
     def test_windows_dataid_path_is_reduced_to_basename(self, tmp_path):
         """A POSIX server must not echo a Windows path from a project config."""
         project_dir = tmp_path / "oem" / "win"

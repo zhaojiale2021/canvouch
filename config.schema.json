@@ -16,11 +16,18 @@
       "description": "Path to one DBC file or a directory of DBC files."
     },
     "dbcs": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Explicit DBC files/directories; combined with dbc."
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "Explicit DBC files/directories; combined with dbc. Accepts one path or a list."
     },
     "dbc_merge": {
       "type": "boolean",
@@ -29,9 +36,9 @@
     },
     "dbc_channels": {
       "type": "object",
-      "description": "Explicit channel → DBC file mapping (e.g. {\"0\": \"vehicle.dbc\", \"1\": \"radar.dbc\"}). Skips automatic per-channel DBC selection; channels without an entry remain unverified.",
+      "description": "Explicit channel → DBC file mapping (e.g. {\"0\": \"vehicle.dbc\", \"1\": \"radar.dbc\"}). Decimal or 0x-prefixed channel keys are accepted. Skips automatic per-channel DBC selection; channels without an entry remain unverified.",
       "propertyNames": {
-        "pattern": "^[0-9]+$"
+        "pattern": "^(0[xX][0-9a-fA-F]+|[0-9]+)$"
       },
       "additionalProperties": {
         "type": "string"
@@ -49,7 +56,7 @@
           }
         }
       ],
-      "description": "Trace file(s) or directories (BLF/ASC/MF4/TRC/CSV/LOG)."
+      "description": "Trace file(s) or directories (BLF/ASC/MF4/MDF4/TRC/CSV/LOG/SQLite)."
     },
     "crc": {
       "type": "object",
@@ -68,9 +75,17 @@
           "additionalProperties": false,
           "properties": {
             "width": {
-              "type": "integer",
-              "minimum": 8,
-              "maximum": 64
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 8,
+                  "maximum": 64
+                },
+                {
+                  "type": "string",
+                  "pattern": "^0[xX][0-9a-fA-F]+$"
+                }
+              ]
             },
             "poly": {
               "type": [
@@ -165,6 +180,7 @@
           "description": "Per-message/signal CRC range, keyed by frame id/name/signal.",
           "additionalProperties": {
             "type": "object",
+            "additionalProperties": false,
             "properties": {
               "mode": {
                 "type": "string",
@@ -203,7 +219,7 @@
         },
         "dataid_lists": {
           "type": "object",
-          "description": "Profile 2: per-message 16-byte DataIDList, indexed by the counter low nibble.",
+          "description": "Profile 2/22: per-message 16-byte DataIDList, indexed by the counter low nibble.",
           "additionalProperties": {
             "oneOf": [
               {
@@ -489,25 +505,37 @@
           "description": "Largest valid counter value before wrap; null = 2^length - 1."
         },
         "max_gap": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0,
           "default": 1,
-          "description": "Missing frames tolerated per counter step; 0 = strict, 1 = one dropped frame is OkSomeLost instead of a failure. Cannot be combined with max_delta."
+          "description": "Missing frames tolerated per counter step; 0 = strict, 1 = one dropped frame is OkSomeLost instead of a failure. Cannot be combined with max_delta. Null/omitted behaves as the default (1)."
         },
         "max_delta": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 1,
-          "description": "Legacy explicit jump limit (delta = missing frames + 1); overrides max_gap and cannot be combined with it."
+          "description": "Legacy explicit jump limit (delta = missing frames + 1); overrides max_gap and cannot be combined with it. Null/omitted disables it."
         },
         "resync_after_s": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "exclusiveMinimum": 0,
-          "description": "Silence longer than this many seconds starts a new counter baseline instead of a sequence error (late join / bus-off recovery)."
+          "description": "Silence longer than this many seconds starts a new counter baseline instead of a sequence error (late join / bus-off recovery). Null/omitted disables it."
         },
         "cycle_gap_factor": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "exclusiveMinimum": 0,
-          "description": "Silence longer than this many observed message periods also starts a new baseline; None disables cycle-time awareness."
+          "description": "Silence longer than this many observed message periods also starts a new baseline; null/omitted disables cycle-time awareness."
         },
         "skip_when": {
           "type": "object",

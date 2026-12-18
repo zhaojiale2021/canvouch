@@ -98,13 +98,28 @@
           </thead>
           <tbody>
             <tr v-for="row in coverage.channels" :key="row.channel">
-              <td>CH{{ row.channel }}</td>
+              <td>
+                <span class="channel-pill">CH{{ row.channel }}</span>
+              </td>
               <td>{{ row.dbc || '-' }}</td>
               <td>{{ row.frames }}</td>
               <td>{{ row.verified_frames }}</td>
               <td>{{ row.protected_ids }}</td>
               <td>{{ row.matched_ids }}</td>
-              <td>{{ formatCoverageRatio(row) }}</td>
+              <td>
+                <span
+                  class="ratio-pill"
+                  :class="{
+                    full: row.match_ratio === 1,
+                    low:
+                      row.match_ratio !== null &&
+                      row.match_ratio !== undefined &&
+                      row.match_ratio < 1,
+                  }"
+                >
+                  {{ formatCoverageRatio(row) }}
+                </span>
+              </td>
               <td class="cell-unverified">
                 {{ row.unverified_id_count
                 }}<template v-if="row.unverified_ids.length">
@@ -128,34 +143,32 @@
         :disabled="!result.report_url"
         @click="openReportPage"
       >
+        <svg
+          class="btn-icon"
+          viewBox="0 0 24 24"
+          width="15"
+          height="15"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M12 4v11m0 0-4-4m4 4 4-4"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M5 19h14"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+        </svg>
         下载 HTML 报告
       </el-button>
       <span class="muted">报告含逐帧十六进制视图与 CRC/RC 字节高亮。</span>
     </div>
-
-    <!-- 有效采样点走共享 defs marker(与 HTML 报告同一颗),整页只定义一次 -->
-    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-      <defs>
-        <marker
-          id="rc-pt"
-          viewBox="0 0 8 8"
-          refX="4"
-          refY="4"
-          markerWidth="8"
-          markerHeight="8"
-          markerUnits="userSpaceOnUse"
-        >
-          <circle
-            cx="4"
-            cy="4"
-            r="2.8"
-            fill="#3987e5"
-            stroke="#14171f"
-            stroke-width="1.2"
-          />
-        </marker>
-      </defs>
-    </svg>
 
     <div v-if="trends.length" class="trends">
       <div class="section-head trend-section-head">
@@ -168,7 +181,7 @@
           <template v-if="report.rc_trends_truncated"
             >（仅显示错误最多的前 {{ trends.length }} 个信号）</template
           >
-          (横轴为相对 t0 的精确时间,悬浮看每帧数值)
+          (横轴为相对 t0 的精确时间, 阶梯线按帧保持到下一帧, 悬浮看每帧数值)
         </span>
         <el-button
           size="small"
@@ -284,20 +297,38 @@
         class="table"
         max-height="520"
       >
-        <el-table-column label="报文" width="190">
+        <el-table-column label="报文" width="170">
           <template #default="{ row }">
-            <span class="mono">{{ row.frame_id_hex }}</span>
-            <span class="frame-name">{{ row.frame_name }}</span>
-            <el-tag v-if="row.channel" size="small" type="info" class="tag-gap"
-              >CH{{ row.channel }}</el-tag
-            >
+            <div class="frame-cell">
+              <div class="frame-line">
+                <span class="mono frame-id">{{ row.frame_id_hex }}</span>
+                <el-tag
+                  v-if="row.channel"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >
+                  CH{{ row.channel }}
+                </el-tag>
+              </div>
+              <div class="frame-name" :title="row.frame_name">
+                {{ row.frame_name }}
+              </div>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column prop="signal" label="信号" min-width="150" />
-        <el-table-column label="算法" width="170">
+        <el-table-column
+          prop="signal"
+          label="信号"
+          width="150"
+          show-overflow-tooltip
+        />
+        <el-table-column label="算法" width="210" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag
               size="small"
+              effect="plain"
+              class="algo-tag"
               :type="row.algorithm === 'crc' ? 'primary' : 'success'"
             >
               {{
@@ -307,22 +338,24 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="期望" width="90">
+        <el-table-column label="期望" width="146" show-overflow-tooltip>
           <template #default="{ row }"
-            ><span class="mono">{{ row.expected_hex }}</span></template
+            ><span class="mono hex-cell">{{ row.expected_hex }}</span></template
           >
         </el-table-column>
-        <el-table-column label="实际" width="90">
+        <el-table-column label="实际" width="146" show-overflow-tooltip>
           <template #default="{ row }"
-            ><span class="mono fail-text">{{ row.actual_hex }}</span></template
+            ><span class="mono hex-cell fail-text">{{
+              row.actual_hex
+            }}</span></template
           >
         </el-table-column>
-        <el-table-column label="首次失败 (s)" width="120">
+        <el-table-column label="首次失败 (s)" width="92">
           <template #default="{ row }">
             <span class="mono">{{ formatTimestamp(row.timestamp) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="末次失败 (s)" width="120">
+        <el-table-column label="末次失败 (s)" width="92">
           <template #default="{ row }">
             <span class="mono">{{ formatTimestamp(row.last_timestamp) }}</span>
           </template>
@@ -330,10 +363,10 @@
         <el-table-column
           prop="detail"
           label="说明"
-          min-width="260"
+          min-width="150"
           show-overflow-tooltip
         />
-        <el-table-column label="次数/帧" width="80">
+        <el-table-column label="次数/帧" width="70" align="right">
           <template #default="{ row }">
             <span :class="{ 'fail-text': row.count > 1 }">{{ row.count }}</span>
           </template>
@@ -381,8 +414,12 @@
       </el-table-column>
       <el-table-column label="报文" width="200">
         <template #default="{ row }">
-          <span class="mono">{{ row.frame_id_hex }}</span>
-          <span class="frame-name">{{ row.frame_name }}</span>
+          <div class="frame-cell">
+            <span class="mono frame-id">{{ row.frame_id_hex }}</span>
+            <span class="frame-name" :title="row.frame_name">{{
+              row.frame_name
+            }}</span>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="通道" width="80">
@@ -543,227 +580,476 @@ async function openReportPage() {
 </script>
 
 <style scoped>
-.coverage-card {
-  margin-bottom: 16px;
+.result-panel {
+  display: flex;
+  flex-direction: column;
 }
+
+.coverage-card {
+  margin-bottom: 18px;
+}
+
+.coverage-card :deep(.el-card__header) {
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.coverage-card :deep(.el-card__body) {
+  padding: 4px 14px 12px;
+}
+
 .coverage-table-wrap {
   overflow-x: auto;
 }
+
 .coverage-table {
   width: 100%;
-  min-width: 900px;
   border-collapse: collapse;
   font-size: 13px;
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   font-variant-numeric: tabular-nums;
 }
+
 .coverage-table th,
 .coverage-table td {
   text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  padding: 10px;
+  border-bottom: 1px solid var(--el-border-color-extra-light);
   white-space: nowrap;
-  vertical-align: top;
+  vertical-align: middle;
+  color: var(--cv-text-soft);
 }
+
 .coverage-table th {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
+  color: var(--cv-muted);
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.03em;
+  border-bottom-color: var(--cv-border);
 }
+
+.coverage-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.coverage-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.channel-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: #8fb8ff;
+  background: var(--cv-accent-soft);
+  border: 1px solid rgba(79, 143, 247, 0.25);
+}
+
+.ratio-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cv-text-soft);
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.ratio-pill.full {
+  color: var(--cv-success);
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.ratio-pill.low {
+  color: var(--cv-warning);
+  background: rgba(251, 191, 36, 0.14);
+}
+
 .coverage-table td.cell-unverified {
   white-space: normal;
   overflow-wrap: anywhere;
-  min-width: 360px;
-  color: var(--el-text-color-regular);
+  min-width: 120px;
+  max-width: 480px;
+  color: var(--cv-text-soft);
   font-size: 12px;
   line-height: 1.65;
-  font-family:
-    ui-monospace, SFMono-Regular, Consolas, 'Courier New', 'Microsoft YaHei',
-    monospace;
+  font-family: var(--font-mono);
 }
+
 .coverage-warnings {
-  margin-top: 10px;
-  color: var(--el-color-warning);
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--el-border-color-extra-light);
+  color: var(--cv-warning);
   font-size: 12px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
+
 .cards {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
 }
+
 .card {
-  background: var(--el-fill-color-darker);
-  border-radius: 8px;
-  padding: 10px 18px;
-  min-width: 110px;
-  text-align: center;
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--cv-border);
+  background: var(--cv-surface-2);
 }
+
+.card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: transparent;
+}
+
+.card.pass {
+  border-color: rgba(52, 211, 153, 0.26);
+  background:
+    linear-gradient(90deg, rgba(52, 211, 153, 0.08), transparent 70%),
+    var(--cv-surface-2);
+}
+
+.card.pass::before {
+  background: var(--cv-success);
+}
+
+.card.fail {
+  border-color: rgba(248, 113, 113, 0.3);
+  background:
+    linear-gradient(90deg, rgba(248, 113, 113, 0.09), transparent 70%),
+    var(--cv-surface-2);
+}
+
+.card.fail::before {
+  background: var(--cv-danger);
+}
+
 .card .label {
   font-size: 11px;
-  color: var(--el-text-color-secondary);
-  letter-spacing: 0.4px;
+  color: var(--cv-muted);
+  letter-spacing: 0.04em;
 }
+
 .card .value {
   font-size: 22px;
-  font-weight: 600;
-  margin-top: 2px;
+  font-weight: 650;
+  line-height: 1.2;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
 }
+
 .card .sub {
   font-size: 11px;
-  color: var(--el-text-color-secondary);
+  color: var(--cv-muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
+
 .card.pass .value {
-  color: #2ecc71;
+  color: var(--cv-success);
 }
+
 .card.fail .value {
-  color: #e74c3c;
+  color: var(--cv-danger);
 }
+
 .toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 12px;
+  margin: 2px 0 16px;
 }
+
+.btn-icon {
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+
 .setup {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.012);
 }
+
+.setup :deep(.el-collapse-item__header) {
+  height: 44px;
+  padding: 0 14px;
+  border-bottom: 0;
+  background: transparent;
+  color: var(--cv-text-soft);
+  font-size: 13px;
+}
+
+.setup :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
+  background: transparent;
+}
+
+.setup :deep(.el-collapse-item__content) {
+  padding: 0 14px 14px;
+}
+
 .setup-title {
   font-weight: 600;
+  color: var(--cv-text);
 }
+
 .notes {
   margin: 0;
   padding-left: 18px;
   font-size: 12px;
   line-height: 1.8;
-  color: var(--el-text-color-regular);
+  color: var(--cv-text-soft);
+  overflow-wrap: anywhere;
 }
-.mono {
-  font-family: 'SF Mono', Consolas, monospace;
+
+.frame-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.4;
 }
+
+.frame-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.frame-id {
+  font-weight: 600;
+  color: var(--cv-text);
+}
+
 .frame-name {
-  margin-left: 6px;
+  color: var(--cv-text-soft);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+.hex-cell {
+  white-space: nowrap;
+}
+
+.algo-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.algo-tag :deep(.el-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tag-gap {
   margin-left: 6px;
 }
+
 .channel-gap {
   margin-right: 12px;
 }
+
 .small {
   font-size: 11px;
 }
+
 .section-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 18px 0 8px;
+  margin: 22px 0 10px;
+  flex-wrap: wrap;
 }
+
 .section-head h3 {
   margin: 0;
   font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
 }
+
 .search {
-  width: 260px;
+  width: 240px;
   margin-left: auto;
 }
+
 .report-note {
   margin-bottom: 12px;
 }
+
 .table {
   width: 100%;
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: rgba(255, 255, 255, 0.025);
+  --el-table-row-hover-bg-color: rgba(79, 143, 247, 0.07);
+  --el-table-border-color: var(--el-border-color-extra-light);
+  --el-table-header-text-color: var(--cv-muted);
+  --el-table-text-color: var(--cv-text-soft);
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  overflow: hidden;
 }
+
+.table :deep(th.el-table__cell) {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--cv-muted);
+}
+
+.table :deep(.cell) {
+  line-height: 1.55;
+}
+
+.table :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+
 .fail-text {
-  color: #e74c3c;
+  color: var(--cv-danger);
   font-weight: 600;
 }
+
 .warn-text {
-  color: #e6a23c;
+  color: var(--cv-warning);
 }
+
 .pass-text {
-  color: #2ecc71;
+  color: var(--cv-success);
 }
-.muted {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
+
 .all-pass {
   margin-bottom: 8px;
 }
+
 .trends {
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
+
 .trend-section-head {
   align-items: flex-start;
   flex-wrap: wrap;
+  margin-top: 0;
 }
+
 .trend-section-head .muted {
   flex: 1 1 280px;
+  line-height: 1.6;
 }
+
 .trend-section-head .el-button {
   margin-left: auto;
 }
+
 .trend-alt {
   margin: 8px 0 16px;
-  color: var(--el-text-color-secondary);
+  padding: 10px 12px;
+  border: 1px solid var(--cv-border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.012);
+  color: var(--cv-muted);
   font-size: 12px;
 }
+
 .trend-alt summary {
   cursor: pointer;
   width: fit-content;
+  color: var(--cv-text-soft);
 }
+
 .trend-alt ul {
-  padding-left: 22px;
+  padding-left: 20px;
   line-height: 1.8;
+  margin: 8px 0 0;
 }
+
 .trend-alt li {
   overflow-wrap: anywhere;
 }
+
 .trend-alt strong {
-  color: var(--el-text-color-primary);
+  color: var(--cv-text);
 }
+
 .signals {
-  padding: 4px 8px;
+  padding: 8px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
+
 .signal-row {
   display: flex;
   align-items: center;
   gap: 10px;
   font-size: 12px;
+  flex-wrap: wrap;
 }
+
 .sig-name {
-  min-width: 170px;
+  min-width: 180px;
+  font-weight: 500;
+  color: var(--cv-text);
 }
+
 @media (max-width: 640px) {
+  .cards {
+    grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  }
+
   .toolbar,
   .section-head {
     align-items: flex-start;
     flex-wrap: wrap;
   }
+
   .toolbar .muted,
   .section-head > .muted {
     width: 100%;
   }
+
   .search {
     width: 100%;
     margin-left: 0;
   }
+
   .trend-section-head .el-button {
     margin-left: 0;
   }
+
   .signal-row {
     align-items: flex-start;
-    flex-wrap: wrap;
   }
+
   .sig-name {
     min-width: 0;
     overflow-wrap: anywhere;

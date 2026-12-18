@@ -2,7 +2,7 @@
 
 Kept apart from ``cli/main.py`` so argument parsing and command wiring stay
 readable; the aggregate table helpers live here together with the raw table,
-JSON output and the HTML report split notice.
+JSON output and the HTML report writer.
 """
 
 from __future__ import annotations
@@ -80,10 +80,6 @@ def _output_report(report, output_fmt: str, output_file: str,
         if note:
             click.echo(f"Report restricted: {note}")
         click.echo(f"HTML: {path}")
-        # Split parts (_p2.html…) are real outputs; a silent part list leaves
-        # users with only the first page and no way to find the rest.
-        for part in written[1:]:
-            click.echo(f"HTML part: {part}")
         _print_summary(report)
     else:
         _print_table(report, only_failures, show_all=show_all,

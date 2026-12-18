@@ -287,7 +287,7 @@ function rcData(svg) {
   // Build once per chart on first hover — iterating SVGPointList and
   // querying dots on every pointermove is what makes hovering janky.
   if (svg._rcData) return svg._rcData;
-  const poly = svg.querySelector('.rc-line');
+  const poly = svg.querySelector('.rc-data');
   const pts = [];
   if (poly) {
     for (let i = 0; i < poly.points.length; i++) {
@@ -305,14 +305,14 @@ function rcData(svg) {
                   vmax: +svg.dataset.vmax, sig: svg.dataset.sig || '' };
   return svg._rcData;
 }
-function rcNearestIdx(pts, x) {
+function rcSampleIdx(pts, x) {
+  // Step semantics: value at x is the latest sample at or before x.
   // Points are x-sorted: binary search over the flat [x0,y0,x1,y1,...] array
   let lo = 0, hi = pts.length / 2 - 1;
   while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (pts[mid * 2] < x) lo = mid + 1; else hi = mid;
+    const mid = (lo + hi + 1) >> 1;
+    if (pts[mid * 2] <= x) lo = mid; else hi = mid - 1;
   }
-  if (lo > 0 && Math.abs(pts[(lo - 1) * 2] - x) < Math.abs(pts[lo * 2] - x)) lo -= 1;
   return lo;
 }
 function rcChartHover(svg, evt) {
@@ -321,7 +321,7 @@ function rcChartHover(svg, evt) {
   const rect = svg.getBoundingClientRect();
   if (!rect.width) return;
   const vx = (evt.clientX - rect.left) * (1000 / rect.width);
-  const p = rcNearestIdx(d.pts, vx);
+  const p = rcSampleIdx(d.pts, vx);
   const px = d.pts[p * 2], py = d.pts[p * 2 + 1];
   const t = d.t0 + (px - RC_X0) / (RC_X1 - RC_X0) * d.span;
   const v = Math.round(d.vmax * (RC_Y0 - py) / (RC_Y0 - RC_Y1));

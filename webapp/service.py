@@ -266,7 +266,7 @@ class JobRegistry:
 
 
 @dataclass
-class RunOutcome:
+class RunOutcome:  # pylint: disable=too-many-instance-attributes
     """One finished verification run: JSON payload + report location."""
 
     run_id: str
@@ -276,6 +276,9 @@ class RunOutcome:
     payload: dict
     html_path: Path | None = None
     last_access: float = 0.0  # LRU order, set by RunStore.add/get
+    # Complete failure identities (before payload capping/truncation) so the
+    # compare view never reports truncated rows as new/fixed failures.
+    failure_keys: frozenset[tuple] | None = None
 
     def to_dict(self) -> dict:
         """JSON shape returned by ``POST /api/verify``."""
@@ -694,12 +697,25 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
         payload["report_parts"] = 1
         payload["report_page_urls"] = [f"/api/runs/{run_id}/report.html"]
     return RunOutcome(run_id=run_id, created_at=time.time(), project_id=project.id,
-                      trace_name=display_name, payload=payload, html_path=html_path)
+                      trace_name=display_name, payload=payload,
+                      html_path=html_path,
+                      failure_keys=_report_failure_keys(reports, display_name))
 
 
 # ---------------------------------------------------------------------------
 # Run cache (finished runs, so the report stays downloadable)
 # ---------------------------------------------------------------------------
+
+def _report_failure_keys(reports, trace_name: str) -> frozenset[tuple]:
+    """Failure identities from live reports, before JSON row caps apply."""
+    keys = set()
+    for report in reports:
+        trace = Path(str(getattr(report, "trace_path", "") or trace_name)).name
+        for verdict in report.failed:
+            keys.add((trace, verdict.frame_id, verdict.channel,
+                      verdict.signal_name, verdict.algorithm))
+    return frozenset(keys)
+
 
 def _outcome_summary(outcome: "RunOutcome") -> dict:
     """Compact run metadata for the history list / compare header."""
@@ -808,10 +824,13 @@ class RunStore:
         """Record a finished run and evict the least recently used beyond max.
 
         The payload is bounded here as well as in the job result: the run store
-        keeps finished runs for an hour, and an unbounded payload (thousands of
-        failure rows plus trend points) would otherwise stay resident long
-        after the job itself was trimmed.
+        keeps finished runs until they are evicted by the LRU cap, and an
+        unbounded payload (thousands of failure rows plus trend points) would
+        otherwise stay resident long after the job itself was trimmed. Failure
+        keys are captured before trimming for the compare view.
         """
+        if outcome.failure_keys is None:
+            outcome.failure_keys = frozenset(failing_keys(outcome.payload))
         outcome.payload = _bounded_result(outcome.payload)
         outcome.last_access = outcome.created_at
         with self._lock:
@@ -844,8 +863,10 @@ class RunStore:
             right = self._runs.get(right_id)
         if left is None or right is None:
             return None
-        left_keys = failing_keys(left.payload)
-        right_keys = failing_keys(right.payload)
+        left_keys = (left.failure_keys if left.failure_keys is not None
+                     else failing_keys(left.payload))
+        right_keys = (right.failure_keys if right.failure_keys is not None
+                      else failing_keys(right.payload))
         return {
             "left": _outcome_summary(left),
             "right": _outcome_summary(right),
@@ -930,9 +951,9 @@ class RunStore:
                 continue
             outcome_key = id(stale)
             if self._active_leases.get(outcome_key, 0):
-                # FileResponse may still be streaming the main report or a
-                # split part. Keep the whole run directory until its last
-                # response releases the lease.
+                # FileResponse may still be streaming the report/directory
+                # file. Keep the whole run directory until its last response
+                # releases the lease.
                 self._pending_cleanup[outcome_key] = stale
             else:
                 self._delete_outcome_reports(stale)

@@ -7,8 +7,8 @@ The generated BLF contains only the example DBC's 8-byte MsgDelta, with
 deterministically corrupted CRCs and independent counters per channel. Setup
 and data generation are not timed. Parsing includes DBC resolution and BLF
 decoding into a list; verification consumes that list, so it excludes parsing.
-Report generation uses the default HTML section limit and includes disk writes.
-Temporary traces and all report parts are deleted on exit.
+Report generation uses the default embedded page size and includes disk writes.
+Temporary traces and the report file are deleted on exit.
 
 Each phase reports wall time and peak Python allocations made during that
 phase (tracemalloc), not process RSS or total live memory; earlier phases'
@@ -106,7 +106,7 @@ def parse_input(cfg, trace):
 
 
 def render_report(report, report_path):
-    """Measure HTML output including any split parts."""
+    """Measure HTML output for the single self-contained report file."""
     written = []
     notice, metrics = measure_phase(
         lambda: write_html(report, str(report_path), written_paths=written))

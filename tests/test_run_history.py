@@ -77,6 +77,47 @@ def test_compare_reports_new_and_fixed(store):
     assert store.compare("missing", "good") is None
 
 
+def test_compare_uses_full_failure_keys_when_payload_is_bounded(tmp_path):
+    """Bounded failure rows must not turn unchanged failures into new/fixed."""
+    store = RunStore(tmp_path / "runs")
+    huge_failures = [{
+        "frame_id": 0x100 + index, "channel": 0,
+        "signal": f"SIG_{index}", "algorithm": "crc",
+        "timestamp": 1.0, "expected": 1, "actual": 2,
+        "detail": "x" * 30000,
+    } for index in range(300)]
+    huge = RunOutcome(
+        run_id="huge", created_at=time.time(), project_id="demo/basic",
+        trace_name="t.blf",
+        payload={"reports": [{
+            "trace_path": "t.blf", "total_frames": 300,
+            "check_total": 300, "check_pass": 0,
+            "failures": huge_failures,
+        }]})
+    base = RunOutcome(
+        run_id="base", created_at=time.time() + 1, project_id="demo/basic",
+        trace_name="t.blf",
+        payload={"reports": [{
+            "trace_path": "t.blf", "total_frames": 1,
+            "check_total": 1, "check_pass": 0,
+            "failures": [huge_failures[250]],
+        }]})
+    store.add(huge)
+    store.add(base)
+    # The stored payload is bounded (200 rows), while compare keeps all keys.
+    assert len(store.get("huge").payload["reports"][0]["failures"]) == 200
+
+    diff = store.compare("huge", "base")
+    assert diff is not None
+    assert diff["new"] == []
+    assert [row["frame_id"] for row in diff["unchanged"]] == ["0x1FA"]
+    assert len(diff["fixed"]) == 299
+
+    reverse = store.compare("base", "huge")
+    assert reverse["new"][0]["frame_id"] == "0x100"
+    assert all(row["frame_id"] != "0x1FA" for row in reverse["new"])
+
+
 def test_web_result_shape_is_summarised_and_compared(tmp_path):
     """The web payload uses flat counters/failures, not the CLI summary shape."""
     store = RunStore(tmp_path / "runs")

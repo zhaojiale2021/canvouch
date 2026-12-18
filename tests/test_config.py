@@ -65,6 +65,8 @@ class TestLoadConfigTypeValidation:
         ({"skip": 5}, "crc.skip"),
         ({"overrides": ["SUM8"]}, "crc.overrides"),
         ({"range_overrides": ["x"]}, "crc.range_overrides"),
+        ({"range_overrides": {"X": None}}, "crc.range_overrides"),
+        ({"message_profiles": {"0x400": None}}, "crc.message_profiles"),
         ({"dataid_lists": [1]}, "crc.dataid_lists"),
         ({"dataid_lists": {"Msg": [1, 2]}}, "16 bytes"),
         ({"dataid_lists": {"Msg": [0] * 15 + [999]}}, "0..255"),
@@ -94,6 +96,20 @@ class TestLoadConfigTypeValidation:
         data.update(section)
         with pytest.raises(ValueError, match=needle):
             load_config(_write_config(tmp_path, data))
+
+
+def test_validate_config_reports_null_mapping_values(tmp_path):
+    """validate-config returns a config error for null override values."""
+    from crc_checker.config_check import has_errors, validate_config_file  # pylint: disable=import-outside-toplevel
+
+    path = _write_config(tmp_path, {
+        "dbc": "x.dbc", "traces": ["t.blf"],
+        "crc": {"message_profiles": {"0x400": None},
+                "range_overrides": {"X": None}},
+    })
+    issues = validate_config_file(path)
+    assert has_errors(issues)
+    assert "message_profiles" in issues[0].message
 
 
 class TestCrcWidthWarning:  # pylint: disable=too-few-public-methods

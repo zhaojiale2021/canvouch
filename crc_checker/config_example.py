@@ -56,7 +56,7 @@ def generate_example_config(output_path: str):
             "overrides": {}
         },
         "range": {
-            "_comment": "mode: full_payload | exclude_crc | custom_range",
+            "_comment": "mode: full_payload | exclude_crc | custom_range | segment",
             "mode": "exclude_crc",
             "start_byte": 0,
             "end_byte": -1
