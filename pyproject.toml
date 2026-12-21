@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Software Development :: Testing",
 ]
 dependencies = [
-    "python-can>=4.5",
+    "python-can>=4.7",
     "canmatrix>=1.1",
     "click>=8.1",
     "openpyxl>=3.0",
@@ -38,7 +38,7 @@ web = [
     "uvicorn>=0.29",
     "python-multipart>=0.0.9",
 ]
-mf4 = ["python-can[mf4]>=4.5"]
+mf4 = ["python-can[mf4]>=4.7"]
 dev = [
     "pytest>=8",
     "pytest-cov",

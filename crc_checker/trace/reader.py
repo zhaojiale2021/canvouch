@@ -2,142 +2,11 @@
 
 from __future__ import annotations
 
-import logging
-import re
 from pathlib import Path
 
 import can
-from can.util import channel2int, dlc2len
+from can.util import channel2int
 from crc_checker.trace.models import CanFrame
-
-logger = logging.getLogger(__name__)
-
-
-class _CanoeAscReader(can.ASCReader):  # pylint: disable=too-few-public-methods
-    """ASCReader that also accepts CANoe 7.x CANFD lines (id before direction).
-
-    CANoe 7.x writes ``CANFD <ch> <id> <dir> <brs> <esi> [<d>] <dlc> <len> <data>``
-    while python-can only expects ``CANFD <ch> <dir> <id> <brs> <esi> <dlc> <len> <data>``.
-    Classic CAN lines are unaffected and still go through python-can's own parser.
-    """
-
-    def _extract_header(self) -> None:  # pylint: disable=too-many-locals
-        # python-can's version breaks on the first non-header line and drops it,
-        # so the first data line after a '// version' comment gets swallowed.
-        # Stop at the first message line and seek back to it instead.
-        while True:
-            pos = self.file.tell()
-            line = self.file.readline()
-            if not line:
-                break
-            line = line.strip()
-            datetime_match = re.match(
-                r"date\s+\w+\s+(?P<datetime_string>.+)", line, re.IGNORECASE
-            )
-            base_match = re.match(
-                r"base\s+(?P<base>hex|dec)(?:\s+timestamps\s+"
-                r"(?P<timestamp_format>absolute|relative))?",
-                line,
-                re.IGNORECASE,
-            )
-            if datetime_match:
-                self.date = datetime_match.group("datetime_string")
-                if not self.relative_timestamp:
-                    # python-can 4.7 added a required tz argument; keep working
-                    # with older releases whose helper takes the date alone.
-                    args = (self.date,)
-                    if hasattr(self, "_timezone"):
-                        args = (self.date, self._timezone)
-                    self.start_time = self._datetime_to_timestamp(*args)
-            elif base_match:
-                self.base = base_match.group("base")
-                self._converted_base = self._check_base(self.base)
-                self.timestamps_format = base_match.group("timestamp_format") or "absolute"
-            elif not line or line.startswith("//"):
-                continue
-            elif re.match(r"(?P<no_events>no)?\s*internal\s+events\s+logged",
-                          line, re.IGNORECASE):
-                self.internal_events_logged = line.lower().startswith("internal")
-            else:
-                # First data line — push it back for __iter__
-                self.file.seek(pos)
-                break
-
-    def _process_fd_can_frame(self, line: str, msg_kwargs: dict) -> can.Message:  # pylint: disable=too-many-locals
-        tokens = line.split(None, 3)
-        if tokens[1][:10].lower() == "errorframe":
-            # CANFD error frame (python-can's own layout puts the direction first,
-            # so it cannot reach its errorframe branch here)
-            msg_kwargs["channel"] = int(tokens[0]) - 1
-            msg_kwargs["is_error_frame"] = True
-            return can.Message(**msg_kwargs)
-        if tokens[1] in ("Rx", "Tx"):
-            # Standard layout (direction before id) → python-can's own parser
-            return super()._process_fd_can_frame(line, msg_kwargs)
-        # CANoe 7.x layout: <ch> <id> <dir> <brs> <esi> [<d>] <dlc> <len> <data...>
-        channel, can_id_str, direction, rest_of_message = tokens
-        msg_kwargs["channel"] = int(channel) - 1
-        msg_kwargs["is_rx"] = direction == "Rx"
-        self._extract_can_id(can_id_str, msg_kwargs)
-        parts = rest_of_message.split(None, 5)
-        brs, esi = parts[0], parts[1]
-        idx = 2
-        if not parts[idx].isdigit():
-            idx += 1  # data-frame marker 'd' (FD has no remote frames in practice)
-        dlc_str, data_length_str = parts[idx], parts[idx + 1]
-        # Everything after the length token is the payload (space-separated
-        # bytes). With the ``d`` marker maxsplit leaves it in one token; without
-        # it, parts[idx + 2] holds only the FIRST byte and the final token holds
-        # the rest — join them or the frame data is silently truncated.
-        data = " ".join(parts[idx + 2:]) if idx + 2 < len(parts) else ""
-        msg_kwargs["bitrate_switch"] = brs == "1"
-        msg_kwargs["error_state_indicator"] = esi == "1"
-        data_length = int(data_length_str)
-        dlc = self._parse_fd_dlc(dlc_str, data_length)
-        if data_length == 0:
-            msg_kwargs["is_remote_frame"] = True
-            msg_kwargs["dlc"] = dlc
-        else:
-            if dlc2len(dlc) != data_length:
-                logger.warning(
-                    "DLC vs Data Length mismatch %d[%d] != %d",
-                    dlc,
-                    dlc2len(dlc),
-                    data_length,
-                )
-            msg_kwargs["dlc"] = data_length
-        # python-can dropped the _process_data_string helper in 4.7; parse the
-        # payload here so both the old and new base-aware parsers agree.
-        msg_kwargs["data"] = bytearray(
-            int(byte, self._converted_base)
-            for byte in data.split()[:data_length]
-        )
-        return can.Message(**msg_kwargs)
-
-    def _parse_fd_dlc(self, dlc_str: str, data_length: int) -> int:
-        """Parse the FD DLC code, tolerant of both hex- and decimal-written logs.
-
-        python-can writes the DLC code in hex (``{dlc:x}``: 32 bytes → ``c``),
-        while CANoe 7.x writes it in decimal even in hex-base logs
-        (``13`` → 32 bytes). The separate ``<len>`` field is the authoritative
-        byte count, so prefer whichever base makes ``dlc2len(code)`` match it.
-        """
-        candidates: list[int] = []
-        for base in (self._converted_base, 10):
-            try:
-                code = int(dlc_str, base)
-            except ValueError:
-                continue
-            if code not in candidates:
-                candidates.append(code)
-        if not candidates:
-            return 0
-        for code in candidates:
-            if dlc2len(code) == data_length:
-                return code
-        # No interpretation matches the byte count — keep the base-aware parse
-        # and let the caller's mismatch warning fire.
-        return candidates[0]
 
 
 def _reject_mdf3(file_path: str) -> None:
@@ -163,7 +32,7 @@ def _reject_mdf3(file_path: str) -> None:
 
 
 def open_log_reader(file_path: str):
-    """Dispatch to the right python-can reader, with CANoe 7.x ASC fallback.
+    """Dispatch to the right python-can reader.
 
     Use this for any direct trace-file access that needs one python-can
     reader instance (sampling helpers, ...) — never ``can.LogReader`` directly.
@@ -171,7 +40,9 @@ def open_log_reader(file_path: str):
     """
     suffix = Path(file_path).suffix.lower()
     if suffix == ".asc":
-        return _CanoeAscReader(file_path)
+        # python-can >= 4.7 handles CANoe 7.x FD field order and keeps the
+        # first data frame after header comments.
+        return can.ASCReader(file_path)
     try:
         if suffix in (".mf4", ".mdf"):
             # python-can's LogReader only knows ".mf4"; asammdf's MDF loader
