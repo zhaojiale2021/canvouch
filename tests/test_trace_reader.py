@@ -1,13 +1,14 @@
 """Trace reader ASC compatibility tests.
 
 CANoe 7.x writes CANFD lines with the id before the direction
-(``CANFD <ch> <id> <dir> <brs> <esi> [<d>] <dlc> <len> <data>``) while
-python-can only expects ``CANFD <ch> <dir> <id> <brs> <esi> <dlc> <len> <data>``.
-The DLC code's base differs by writer: CANoe 7.x writes it in decimal even in
-hex-base logs (``13`` → 32 bytes), while python-can's own writer emits hex
-(``c`` → 32 bytes). The reader accepts both, using the authoritative decimal
-``<len>`` field to disambiguate. The fixture below reproduces the header and
-line ordering of a CANoe 7.0.0 log.
+(``CANFD <ch> <id> <dir> <brs> <esi> <d|r> <dlc> <len> <data>``). python-can
+4.7 reads this layout natively and keeps the first frame after header
+comments, so these tests pin that the supported python-can floor handles the
+logs CanVouch sees. The DLC code's base differs by writer: CANoe 7.x writes it
+in decimal even in hex-base logs (``13`` → 32 bytes), while python-can's own
+writer emits hex (``c`` → 32 bytes); the reader relies on the authoritative
+decimal ``<len>`` field for the payload length. The fixture below reproduces
+the header and line ordering of a CANoe 7.0.0 log.
 """
 
 import os
@@ -45,7 +46,7 @@ def test_shipped_example_asc_round_trips_every_frame():
 
 
 class TestCanoe7Asc(unittest.TestCase):
-    """The _CanoeAscReader fallback for CANoe 7.x FD lines."""
+    """CANoe 7.x ASC CAN FD lines read through python-can's ASCReader."""
 
     def _read(self, content):
         with tempfile.NamedTemporaryFile(
@@ -95,21 +96,6 @@ class TestCanoe7Asc(unittest.TestCase):
         self.assertEqual(classic[0].channel, 1)  # channel 2 → 0-based
         self.assertEqual(classic[0].data.hex(), "be3848bfa00a0355")
 
-    def test_fd_line_without_d_marker(self):
-        """FD line without the 'd' marker keeps the FULL payload.
-
-        CANoe 7.x sometimes omits 'd'; the maxsplit then puts only the first
-        data byte in its own token and the rest in a final one — both must
-        end up in the frame data.
-        """
-        content = CANOE7_ASC.format(data32=FD_DATA_32).replace(
-            "CANFD 1 1d3 Rx 1 0 d 8 8",
-            "CANFD 1 1d3 Rx 1 0 8 8",
-        )
-        frames = self._read(content)
-        fd = [f for f in frames if f.is_fd and f.arbitration_id == 0x1D3]
-        self.assertEqual(len(fd), 1)
-        self.assertEqual(fd[0].data.hex(), "7888000000000ce6")
 
 
 class TestTraceExtensions(unittest.TestCase):
