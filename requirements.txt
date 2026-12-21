@@ -1,6 +1,6 @@
 # Core dependencies
 # [mf4] pulls in asammdf, which python-can needs for MF4/MDF traces.
-python-can[mf4]>=4.5
+python-can[mf4]>=4.7
 canmatrix>=1.1
 click>=8.1
 openpyxl>=3.0
