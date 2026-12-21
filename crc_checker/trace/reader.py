@@ -43,7 +43,12 @@ class _CanoeAscReader(can.ASCReader):  # pylint: disable=too-few-public-methods
             if datetime_match:
                 self.date = datetime_match.group("datetime_string")
                 if not self.relative_timestamp:
-                    self.start_time = self._datetime_to_timestamp(self.date)
+                    # python-can 4.7 added a required tz argument; keep working
+                    # with older releases whose helper takes the date alone.
+                    args = (self.date,)
+                    if hasattr(self, "_timezone"):
+                        args = (self.date, self._timezone)
+                    self.start_time = self._datetime_to_timestamp(*args)
             elif base_match:
                 self.base = base_match.group("base")
                 self._converted_base = self._check_base(self.base)
@@ -101,7 +106,12 @@ class _CanoeAscReader(can.ASCReader):  # pylint: disable=too-few-public-methods
                     data_length,
                 )
             msg_kwargs["dlc"] = data_length
-        self._process_data_string(data, data_length, msg_kwargs)
+        # python-can dropped the _process_data_string helper in 4.7; parse the
+        # payload here so both the old and new base-aware parsers agree.
+        msg_kwargs["data"] = bytearray(
+            int(byte, self._converted_base)
+            for byte in data.split()[:data_length]
+        )
         return can.Message(**msg_kwargs)
 
     def _parse_fd_dlc(self, dlc_str: str, data_length: int) -> int:
