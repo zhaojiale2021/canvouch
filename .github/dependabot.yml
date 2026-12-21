@@ -5,12 +5,35 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # Batch routine updates into one PR; major bumps stay individual.
+      python-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
     directory: "/frontend"
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      # Runtime/build toolchain changes alter the committed webapp/static/dist
+      # bundle, so keep them separate from lint/test-only tooling.
+      frontend-toolchain:
+        patterns:
+          - "vue"
+          - "element-plus"
+          - "vite"
+          - "@vitejs/plugin-vue"
+        update-types: ["minor", "patch"]
+      frontend-dev:
+        patterns: ["*"]
+        exclude-patterns:
+          - "vue"
+          - "element-plus"
+          - "vite"
+          - "@vitejs/plugin-vue"
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: github-actions
     directory: "/"
