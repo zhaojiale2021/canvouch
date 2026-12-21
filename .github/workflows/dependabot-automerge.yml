@@ -1,7 +1,9 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
+  # pull_request_target is blocked by default on public repos since
+  # 2026-12-02; this workflow never checks out PR code, so pull_request is safe.
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
