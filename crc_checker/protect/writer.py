@@ -153,6 +153,52 @@ def _writer_for(path: Path):
     return can.BLFWriter(str(path))
 
 
+@dataclass
+class ExtractStats:
+    """What a trace extraction read and kept."""
+    frames: int = 0
+    kept: int = 0
+
+
+def extract_trace(input_path: str, output_path: str,
+                  ids: set[int]) -> ExtractStats:
+    """Copy only frames whose CAN id is in ``ids`` into an ASC/BLF trace.
+
+    Frames from any supported input format (BLF, ASC, MF4, TRC, CSV, LOG,
+    SQLite) can be extracted; the output is a rebuilt ASC or BLF trace that
+    preserves channels, FD flags, payloads, timestamps and frame order.
+    """
+    source = Path(input_path)
+    target = Path(output_path)
+    if not ids:
+        raise ValueError("extract requires at least one CAN id")
+    if target.suffix.lower() not in _SUPPORTED_SUFFIXES:
+        raise ValueError(
+            "extract output must be .asc or .blf, got "
+            f"{target.suffix or '(no suffix)'}")
+    if source.resolve() == target.resolve():
+        raise ValueError("extract output must not be the input trace")
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    stats = ExtractStats()
+    reader = open_log_reader(str(source))
+    writer = _writer_for(target)
+    try:
+        for message in reader:
+            if (message.is_error_frame or message.is_remote_frame
+                    or message.data is None):
+                continue
+            stats.frames += 1
+            if message.arbitration_id not in ids:
+                continue
+            writer.on_message_received(message)
+            stats.kept += 1
+    finally:
+        writer.stop()
+        reader.stop()
+    return stats
+
+
 def rewrite_trace(input_path: str, output_path: str, protection_map,  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
                   ids: set[int] | None = None,
                   default_params: CRCParams | None = None) -> RewriteStats:

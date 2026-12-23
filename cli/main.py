@@ -17,7 +17,9 @@ from crc_checker import __version__
 from cli.ci import (baseline_diff, coverage_gate, guard_baseline_outputs,
                     protected_id_coverage_gate, signal_coverage_gate,
                     write_ci_reports)
+from cli.codegen import codegen_cmd
 from cli.discover import discover_cmd
+from cli.extract import extract_cmd
 from cli.infer import infer_cmd
 from cli.protect import protect_cmd, recalc_cmd
 from cli.common import guard_output_path, prepare_output_path
@@ -221,6 +223,8 @@ cli.add_command(infer_cmd)
 cli.add_command(discover_cmd)
 cli.add_command(recalc_cmd)
 cli.add_command(protect_cmd)
+cli.add_command(extract_cmd)
+cli.add_command(codegen_cmd)
 
 
 @cli.command(cls=GroupedCommand)

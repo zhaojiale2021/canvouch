@@ -7,7 +7,12 @@ from pathlib import Path
 
 import click
 
-from cli.common import guard_output_path, parse_ids, write_json_output
+from cli.common import (
+    guard_output_path,
+    output_targets,
+    parse_ids,
+    write_json_output,
+)
 from crc_checker.config import load_config
 from crc_checker.core.models import CanFrame
 from crc_checker.protect.base import filter_by_dlc
@@ -55,23 +60,7 @@ def recalc_cmd(config_path, trace_files, output, ids):  # pylint: disable=too-ma
     id_filter = parse_ids(ids)
 
     out = Path(output)
-    targets: list[tuple[str, Path]] = []
-    if len(traces) > 1:
-        if not out.is_dir():
-            raise click.ClickException(
-                "With several traces, -o/--output must be a directory.")
-        targets = [(path, out / Path(path).name) for path in traces]
-    else:
-        target = out / Path(traces[0]).name if out.is_dir() else out
-        targets = [(traces[0], target)]
-
-    seen: set[Path] = set()
-    for _source, target in targets:
-        resolved = target.resolve()
-        if resolved in seen:
-            raise click.ClickException(
-                f"Output path collision: {target} would be written twice.")
-        seen.add(resolved)
+    targets = output_targets(traces, out)
 
     for source, target in targets:
         try:
