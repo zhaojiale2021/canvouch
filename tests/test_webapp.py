@@ -318,6 +318,39 @@ class TestRunner:
         _, reports = run_config(cfg, [str(EXAMPLE_TRACE)])
         assert reports[0].total_frames == 50
 
+    def test_run_project_honors_config_language_and_override(self, tmp_path):
+        """output.language drives the report; report_language overrides it."""
+        from webapp.catalog import Project  # pylint: disable=import-outside-toplevel
+        from webapp.service import run_project  # pylint: disable=import-outside-toplevel
+
+        data = json.loads(
+            (EXAMPLE_DIR / "config.json").read_text(encoding="utf-8"))
+        data["dbc"] = str(EXAMPLE_DIR / "dbc")
+        data["traces"] = [str(EXAMPLE_TRACE)]
+        data["dataid"]["json"] = str(EXAMPLE_DIR / "dbc" / "dataid.json")
+        data["output"] = {
+            "format": "html", "file": "report.html", "language": "en",
+        }
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps(data), encoding="utf-8")
+        project = Project(id="tmp/lang", oem="tmp", model="lang",
+                          path=tmp_path, config_path=config_path)
+        report_dir = tmp_path / "runs"
+
+        english = run_project(project, EXAMPLE_TRACE, EXAMPLE_TRACE.name,
+                              max_frames=50, run_id="r1",
+                              report_dir=report_dir)
+        text = english.html_path.read_text(encoding="utf-8")
+        assert '<html lang="en"' in text
+        assert "CanVouch Verification Report" in text
+
+        chinese = run_project(project, EXAMPLE_TRACE, EXAMPLE_TRACE.name,
+                              max_frames=50, run_id="r2",
+                              report_dir=report_dir, report_language="zh")
+        text = chinese.html_path.read_text(encoding="utf-8")
+        assert '<html lang="zh-CN"' in text
+        assert "CanVouch 校验报告" in text
+
 
 # ---------------------------------------------------------------------------
 # Service helpers
@@ -604,6 +637,34 @@ class TestApi:
         assert not (client.app.state.uploads_dir).exists() or not any(
             client.app.state.uploads_dir.iterdir())
 
+    def test_verify_report_language_override(self, client):
+        """report_language=en renders the uploaded run's HTML in English."""
+        with open(EXAMPLE_TRACE, "rb") as handle:
+            response = client.post("/api/verify", data={
+                "project_id": EXAMPLE_PROJECT,
+                "max_frames": "50",
+                "report_language": "EN",
+            }, files={"file": (EXAMPLE_TRACE.name, handle)})
+        body = wait_for_result(client, response)
+        report = client.get(body["report_url"])
+        assert report.status_code == 200
+        assert '<html lang="en"' in report.text
+        assert "CanVouch Verification Report" in report.text
+        assert "CanVouch 校验报告" not in report.text
+
+    @pytest.mark.parametrize("path,payload", [
+        ("/api/verify", {"project_id": EXAMPLE_PROJECT}),
+        ("/api/verify-sample", {"project_id": EXAMPLE_PROJECT,
+                                "trace_name": "example.blf"}),
+    ])
+    def test_invalid_report_language_is_a_400(self, client, path, payload):
+        """Unsupported language codes return the Chinese API error."""
+        files = ({"file": ("t.blf", b"x")} if path == "/api/verify" else None)
+        response = client.post(
+            path, data={**payload, "report_language": "fr"}, files=files)
+        assert response.status_code == 400
+        assert response.json()["detail"] == "报告语言仅支持 zh 或 en"
+
 
 class TestFrameAccounting:
     """Message summaries are counted per frame, not per folded verdict."""
@@ -704,6 +765,20 @@ class TestSampleTraceApi:
             "trace_name": "../config.json",
         })
         assert response.status_code == 404
+
+    def test_sample_trace_report_language_en(self, client):
+        """The sample endpoint forwards report_language to the renderer."""
+        response = client.post("/api/verify-sample", data={
+            "project_id": EXAMPLE_PROJECT,
+            "trace_name": "example.blf",
+            "max_frames": "50",
+            "report_language": "en",
+        })
+        body = wait_for_result(client, response)
+        report = client.get(body["report_url"])
+        assert report.status_code == 200
+        assert '<html lang="en"' in report.text
+        assert "CanVouch Verification Report" in report.text
 
 
 class TestStartupLogging:

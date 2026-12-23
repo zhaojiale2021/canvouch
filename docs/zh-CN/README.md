@@ -94,7 +94,10 @@ docker run --rm -p 8000:8000 canvouch
 - **信号发现** — 前后缀正则、多实例编号、总线标记、BlockCounter 排除、DBC 注释分类，
   全部由 YAML 驱动。
 - **trace 格式** — BLF、ASC、MF4/MDF4、TRC、CSV、LOG、SQLite。
-- **大 trace** — 流式校验、CRC 引擎缓存、RC 趋势图抽稀、单 HTML 内嵌按需分页（不截断）。
+- **大 trace** — 流式校验、CRC 引擎缓存、RC 趋势图抽稀、单 HTML 内嵌按需分页（不截断）；
+  HTML 按帧段逐段流式写入，无需在内存中拼出整份报告。
+- **报告语言** — 默认中文；可通过 `output.language: "en"`、`--report-language en`
+  或网页版选项输出英文报告。
 - **DataID 表** — `.xlsx`、旧版 `.xls` 和 JSON，列布局由 YAML 命名映射提供。
 - **没有 DBC？** — `canvouch infer` 从 trace 推断 CRC 位置/算法及隐式 DataID；
   `canvouch discover` 从 DBC 恢复可直接运行的配置。

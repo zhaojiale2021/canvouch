@@ -14,17 +14,17 @@ implemented and covered by automated tests.
 | Signal discovery | Prefix/suffix regexes, bus markers, indexed instances, block-counter exclusion, custom YAML |
 | Algorithms | E2E P1/1A (BOTH/ALT/LOW/NIBBLE)/P2/P4/P5 (incl. radar `p05r`)/P6/P7/P8/P11 (BOTH/NIBBLE)/P22, CRC8/16/32/64 presets, SUM8, SUM8/XOR-FF, XOR8/SEED, XOR8/NIBBLE, custom params, DBC-comment classification, per-message overrides/profiles |
 | Verification | CRC, RC continuity (PASS/STALE/SKIP/RESET/INVALID), per-channel state, DLC gate, folded failure episodes, dropped-frame tolerance (`rc.max_gap`), timeout/cycle resync |
-| Output | Sample-aware CLI summary (`--group-by signal/frame`, `--show-all` raw), JSON (`schema_version: 1`), JUnit XML / SARIF / baseline, single self-contained HTML with byte highlighting, per-channel coverage, RC trend charts, embedded on-demand pagination, cross-page search |
-| Web | Project mode with copyable agent prompt, sample traces, E2E lab, single-file paginated reports, async jobs, cancel, token gate, upload caps, coverage table, run history + compare, version panel |
+| Output | Sample-aware CLI summary (`--group-by signal/frame`, `--show-all` raw), JSON (`schema_version: 1`), JUnit XML / SARIF / baseline, single self-contained HTML with byte highlighting, per-channel coverage, RC trend charts, embedded on-demand pagination, cross-page search, streamed section-by-section writer, English report copy (`output.language` / `--report-language`) |
+| Web | Project mode with copyable agent prompt, sample traces, E2E lab, single-file paginated reports, report language selector, async jobs, cancel, token gate, upload caps, coverage table, run history + compare, version panel |
 | Tooling | `extract` isolates CAN IDs into new ASC/BLF traces; `codegen` emits C headers (preset or custom params, table or bitwise, CRC and non-CRC checksums) |
-| Engineering | Automated regression tests, 80 % coverage gate, pylint, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release |
+| Engineering | Automated regression tests, 80 % coverage gate, pylint, Python 3.11–3.13 + Windows CI, wheel smoke, Docker build smoke, PR dependency review, PyPI/GHCR release with automatic GitHub Release, reproducible phase benchmark (`scripts/benchmark_pipeline.py`) |
 
 ## Future plans
 
 ### Near term — trust and performance
 
-- Expand representative workloads and measure peak RSS before optimizing large
-  traces; keep parsing, verification and reporting benchmarks separate.
+- Expand representative workloads and measure peak RSS; keep parsing,
+  verification and reporting benchmarks separate (`scripts/benchmark_pipeline.py`).
 - Promote the remaining presets from known-answer to verified using a public
   benchmark corpus.
 - Continue strengthening inference confidence scoring and explicit coverage
@@ -37,8 +37,6 @@ implemented and covered by automated tests.
 | **Multi-trace batch dashboard** | Test-suite summaries with drill-down into individual traces |
 | **Windows portable package** | No-install distribution for users without a Python environment |
 | **Web auth / RBAC** | Native accounts and roles for shared deployments (authenticated reverse proxy works today) |
-| **English report output** | Optional English HTML reports alongside the Chinese default |
-| **Performance guardrails** | Bound memory and stream output where measurements justify it |
 | **Plugin API for custom algorithms** | Stable extension contract for project-specific checksums |
 | **E2E coverage** | P04M/P07M metadata variants, Profile 11 `FORWARD`, and additional status checks |
 | **E2E lab simulator** | Counter/loss simulation and signal-level views |

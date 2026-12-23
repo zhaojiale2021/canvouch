@@ -85,6 +85,7 @@ class TestLoadConfigTypeValidation:
         ({"filter": {"frame_ids": ["nope"]}}, "filter.frame_ids"),
         ({"signals": {"patterns_file": 3}}, "signals.patterns_file"),
         ({"output": {"only_failures": "true"}}, "output.only_failures"),
+        ({"output": {"language": 1}}, "output.language"),
         ({"dataid": {"mapping": [1]}}, "dataid.mapping"),
         ({"dataid": {"default": 0x10000}}, "dataid.default"),
         ({"range": {"mode": []}}, "range.mode"),
@@ -96,6 +97,41 @@ class TestLoadConfigTypeValidation:
         data.update(section)
         with pytest.raises(ValueError, match=needle):
             load_config(_write_config(tmp_path, data))
+
+
+class TestOutputLanguage:
+    """output.language selects the HTML report language."""
+
+    @pytest.mark.parametrize("raw,expected", [
+        ("en", "en"),
+        ("EN", "en"),
+        (" zh ", "zh"),
+        ("", "zh"),
+    ])
+    def test_language_is_normalized(self, tmp_path, raw, expected):
+        """Supported codes are case-insensitive; blank means the default."""
+        path = _write_config(tmp_path, {
+            "dbc": "x.dbc", "traces": ["t.blf"],
+            "output": {"language": raw},
+        })
+        assert load_config(path).output_language == expected
+
+    def test_missing_language_defaults_to_zh(self, tmp_path):
+        """Configs without output.language keep Chinese reports."""
+        path = _write_config(tmp_path, {
+            "dbc": "x.dbc", "traces": ["t.blf"],
+            "output": {"format": "html"},
+        })
+        assert load_config(path).output_language == "zh"
+
+    def test_invalid_language_names_the_config_key(self, tmp_path):
+        """Unknown languages are rejected at load time."""
+        path = _write_config(tmp_path, {
+            "dbc": "x.dbc", "traces": ["t.blf"],
+            "output": {"language": "fr"},
+        })
+        with pytest.raises(ValueError, match="output.language must be one of: zh, en"):
+            load_config(path)
 
 
 def test_validate_config_reports_null_mapping_values(tmp_path):

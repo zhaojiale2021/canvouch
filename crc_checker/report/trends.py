@@ -17,6 +17,7 @@ import math
 from collections import defaultdict
 from html import escape
 
+from crc_checker.report.i18n import report_text
 from crc_checker.verify.models import VerifyReport
 
 
@@ -200,18 +201,19 @@ def format_rate(passed: int, total: int) -> str:
     return f"{text}%" if float(text) < 100 else "99.999999%"
 
 
-def _rc_error_stats(errors: int, episodes: int) -> str:
+def _rc_error_stats(errors: int, episodes: int,
+                    language: str = "zh") -> str:
     """Chart-header error accounting (HTML): frames + episodes, coloured.
 
     A stuck counter fails thousands of frames in a row; frames alone would
     read as thousands of independent errors, so the episode count sits
     alongside.
     """
+    text = report_text(language)
     if not errors:
-        return '<span class="ok">错误: 0</span>'
-    unit = "段"
-    return (f'错误: <span class="err">{errors}</span> 帧 · '
-            f'<span class="err">{episodes}</span> {unit}')
+        return text["rc_error_zero_html"]
+    return text["rc_error_some_html"].format(
+        errors=errors, episodes=episodes)
 
 
 def _channel_number(value) -> int:
@@ -460,14 +462,15 @@ def _rc_y_ticks_html(y_top: float, y_of) -> str:
 
 
 def _rc_error_dots_html(fail_pts: list, x_of, y_of,
-                        signal_name: str) -> str:
+                        signal_name: str, language: str = "zh") -> str:
     """Red dots for failing samples (uniformly thinned above the cap)."""
     sig = escape(signal_name) if signal_name else ""
+    fallback = escape(report_text(language)["rc_error_category_fallback"])
     return "".join(
         f'<circle class="rc-err-dot" cx="{x_of(t):.1f}" cy="{y_of(v):.1f}" r="4" '
-        f'data-cat="{escape(cat) if cat else "异常"}">'
+        f'data-cat="{escape(cat) if cat else fallback}">'
         f'<title>{sig} · t={t:.6f}s · value={v} · '
-        f'{escape(cat) if cat else "异常"}</title>'
+        f'{escape(cat) if cat else fallback}</title>'
         f'</circle>'
         for t, v, cat in fail_pts
     )
@@ -475,10 +478,11 @@ def _rc_error_dots_html(fail_pts: list, x_of, y_of,
 
 # pylint: disable=too-many-locals
 def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
-                     signal_name: str = "") -> str:
+                     signal_name: str = "", language: str = "zh") -> str:
     """One RC signal's step chart: held values, samples, errors, gap breaks."""
     if not points:
         return ""
+    text = report_text(language)
 
     t0 = points[0][0]
     span = max(points[-1][0] - t0, 1e-9)
@@ -528,7 +532,8 @@ def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
             f'<line class="rc-gap" x1="{x_of(start_t):.1f}" '
             f'y1="{y_of(hold_v):.1f}" x2="{x_of(end_t):.1f}" '
             f'y2="{y_of(hold_v):.1f}">'
-            f'<title>无帧间隔 {end_t - start_t:.3f}s</title></line>')
+            f'<title>{text["rc_gap_title"].format(delta=end_t - start_t)}'
+            f'</title></line>')
 
     if len(drawn) == 1:
         line = ""
@@ -552,7 +557,8 @@ def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
             f'<circle class="rc-sample-dot" cx="{x_of(t):.1f}" '
             f'cy="{y_of(v):.1f}" r="2.6"/>'
             for t, v, ok, _ in drawn if ok)
-    dots = _rc_error_dots_html(fail_pts, x_of, y_of, signal_name)
+    dots = _rc_error_dots_html(
+        fail_pts, x_of, y_of, signal_name, language=language)
     # Hidden polyline of the drawn samples: the hover script binary-searches it
     # without parsing the step path's H/V commands.
     data_pts = " ".join(
@@ -579,7 +585,8 @@ def _render_rc_chart(points: list, max_valid: int | None, bit_max: int,
             f'</svg>')
 
 
-def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
+def _build_rc_charts(report: VerifyReport, only_failures: bool = False,
+                     language: str = "zh") -> str:
     """Rolling Counter trends section: one collapsible SVG chart per RC signal.
 
     ``only_failures`` drops clean signals — the failures-only report should not
@@ -587,6 +594,7 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
     """
     if not report.rc_series:
         return ""
+    text = report_text(language)
 
     grouped: dict[tuple[int, str], list] = defaultdict(list)
     for (fid, ch, sig), points in report.rc_series.items():
@@ -618,7 +626,9 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
             errors = sum(1 for p in points if not p[2])
             if only_failures and not errors:
                 continue
-            svg = _render_rc_chart(points, max_valid, bit_max, signal_name=sig)
+            svg = _render_rc_chart(
+                points, max_valid, bit_max, signal_name=sig,
+                language=language)
             if not svg:
                 continue
             episodes = count_rc_episodes(points)
@@ -639,15 +649,14 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
         <span class="name">{escape(sig)}</span>
         {name_html}
         <span class="channel-tag channel-{ch_num % 4}">CH{ch_num}</span>
-        <span class="stats">{_rc_error_stats(errors, episodes)}
-          · 采样: {samples}</span>
+        <span class="stats">{_rc_error_stats(errors, episodes, language)}
+          {text["rc_samples"].format(samples=samples)}</span>
       </div>
       <div class="rc-chart-body">
         {svg}
         <div class="rc-readout"></div>
-        <div class="rc-chart-note">t = {points[0][0]:.6f}s ~ {points[-1][0]:.6f}s
-          · 跨度 {span:.6f}s · 横轴为实际时间戳
-          · 阶梯线保持至下一帧 · 圆点 = 每帧采样 · 红色 = 异常帧 · 虚线 = 无帧间隔</div>
+        <div class="rc-chart-note">{text["rc_chart_note"].format(
+            start=points[0][0], end=points[-1][0], span=span)}</div>
       </div>
     </div>""")
 
@@ -659,16 +668,16 @@ def _build_rc_charts(report: VerifyReport, only_failures: bool = False) -> str:
             f'<button id="rcCleanToggle" class="rc-toggle" type="button" '
             f'aria-pressed="false" data-clean-count="{clean_count}" '
             f'onclick="toggleCleanRcCharts()">'
-            f'显示无异常信号 ({clean_count})</button>')
+            f'{text["rc_clean_toggle_show"].format(count=clean_count)}</button>')
     head_actions.append(
         '<button id="rcChartsToggle" class="rc-toggle" type="button" '
-        'aria-pressed="false" onclick="toggleRcCharts()">查看趋势图</button>')
+        'aria-pressed="false" onclick="toggleRcCharts()">'
+        f'{text["rc_chart_toggle_show"]}</button>')
     body_class = "rc-charts-body hide-clean" if clean_count else "rc-charts-body"
     return (f'<div class="rc-charts">'
             f'<div class="rc-charts-head">'
-            f'<h2>Rolling Counter 趋势</h2>'
-            f'<span class="rc-charts-hint">阶梯线：按帧跳变 · '
-            f'异常按帧标红 · 横轴为实际时间戳</span>'
+            f'<h2>{text["rc_chart_title"]}</h2>'
+            f'<span class="rc-charts-hint">{text["rc_chart_hint"]}</span>'
             f'<span class="rc-head-actions">{"".join(head_actions)}</span>'
             f'</div>'
             f'<div class="{body_class}" id="rcChartsBody" '

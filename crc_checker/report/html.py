@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import base64
-import gzip
-import json
+import zlib
 from collections import defaultdict
 from datetime import datetime
 from html import escape
 
 from crc_checker.bit_utils import _canmatrix_to_physical_msb
+from crc_checker.report.i18n import (
+    json_for_script,
+    normalize_report_language,
+    report_text,
+)
 from crc_checker.report.trends import (
     _build_rc_charts,
     _channel_number,
@@ -45,7 +49,8 @@ def _bit_to_byte_pos(start_bit: int, bit_index: int, byte_order: str) -> tuple[i
 # pylint: disable=too-many-locals,too-many-branches,too-many-statements,too-many-arguments,too-many-positional-arguments
 def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
                       frame_name: str = "", channel: int = 0,
-                      dbc_source: str = "", lazy_body: bool = False) -> str:
+                      dbc_source: str = "", lazy_body: bool = False,
+                      language: str = "zh") -> str:
     """Build HTML for one frame: hex dump with highlights + verdict table.
 
     ``lazy_body`` moves the body into an inert ``<script type="text/plain">``
@@ -55,6 +60,7 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
     """
     if not verdicts:
         return ""
+    text = report_text(language)
     channel = _channel_number(channel)
 
     frame_id = verdicts[0].frame_id
@@ -191,7 +197,7 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
             f'<td>{s["algorithm"]}</td>'
             f'<td>0x{s["expected"]:0{exp_w}X}</td>'
             f'<td>0x{s["actual"]:0{act_w}X}</td>'
-            f'<td>{"通过" if s["pass"] else "失败"}</td>'
+            f'<td>{text["verdict_pass"] if s["pass"] else text["verdict_fail"]}</td>'
             f'<td>{detail_html}</td>'
             f'</tr>'
         )
@@ -234,9 +240,12 @@ def _build_frame_html(verdicts: list[VerifyVerdict], frame_data: bytes,
     body_html = (
         f'<div class="hex-grid">{"".join(hex_rows)}</div>'
         f'<div class="verdict-table"><table>'
-        f'<tr><th scope="col">信号</th><th scope="col">类型</th>'
-        f'<th scope="col">期望</th><th scope="col">实际</th>'
-        f'<th scope="col">结论</th><th scope="col">说明</th></tr>'
+        f'<tr><th scope="col">{text["table_signal"]}</th>'
+        f'<th scope="col">{text["table_type"]}</th>'
+        f'<th scope="col">{text["table_expected"]}</th>'
+        f'<th scope="col">{text["table_actual"]}</th>'
+        f'<th scope="col">{text["table_result"]}</th>'
+        f'<th scope="col">{text["table_detail"]}</th></tr>'
         f'{verdict_rows}</table></div>'
     )
     if lazy_body:
@@ -284,45 +293,41 @@ REPORT_FULL_MAX_SECTIONS = SPLIT_MAX_SECTIONS
 # browser tab use gigabytes; lazy bodies keep the initial DOM to the headers.
 LAZY_SECTION_THRESHOLD = 200
 
-def _json_for_script(value) -> str:
-    """Serialize data embedded in a <script> tag without breaking markup."""
-    return (json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-            .replace("<", "\\u003c")
-            .replace(">", "\\u003e")
-            .replace("&", "\\u0026"))
-
-
-def _page_nav(total: int, total_sections: int = 0, page_size: int = 0) -> str:
+def _page_nav(total: int, total_sections: int = 0, page_size: int = 0,
+              language: str = "zh") -> str:
     """Internal pagination nav bar (first/prev/next/last + page jump)."""
-    detail = (f",共 {total_sections} 段,每页 {page_size} 段"
+    text = report_text(language)
+    detail = (text["nav_detail"].format(sections=total_sections, size=page_size)
               if total_sections else "")
+    page_label = text["nav_page"].format(current=1, total=total)
     nav = (
         '<div class="page-nav" id="reportPageNav" data-page="1">'
-        '<span class="cur">第 <span id="pageCurrent">1</span>/'
-        f'<span id="pageTotal">{total}</span> 页</span>'
+        f'<span class="cur">{page_label}</span>'
         ' · <button type="button" class="page-link" id="pageFirst" '
-        'onclick="showReportPage(1)">首页</button>'
+        f'onclick="showReportPage(1)">{text["nav_first"]}</button>'
         ' · <button type="button" class="page-link" id="pagePrev" '
-        'onclick="showReportPage(reportState.page - 1)">上一页</button>'
+        f'onclick="showReportPage(reportState.page - 1)">{text["nav_prev"]}</button>'
         ' · <button type="button" class="page-link" id="pageNext" '
-        'onclick="showReportPage(reportState.page + 1)">下一页</button>'
+        f'onclick="showReportPage(reportState.page + 1)">{text["nav_next"]}</button>'
         ' · <button type="button" class="page-link" id="pageLast" '
-        f'onclick="showReportPage({total})">末页</button>'
-        ' · <label class="page-jump">跳转 '
+        f'onclick="showReportPage({total})">{text["nav_last"]}</button>'
+        f' · <label class="page-jump">{text["nav_jump_label"]} '
         f'<input id="pageJump" type="number" min="1" max="{total}" value="1" '
         "onkeydown=\"if(event.key==='Enter')jumpReportPage()\"> "
-        '<button type="button" onclick="jumpReportPage()">跳转</button></label>'
-        f'<span class="split-notice">报告共 {total} 页{detail} — '
-        '全部内嵌在这一个 HTML 文件中,翻页只渲染当前页;搜索可跨页</span>'
+        f'<button type="button" onclick="jumpReportPage()">'
+        f'{text["nav_jump_button"]}</button></label>'
+        f'<span class="split-notice">'
+        f'{text["nav_notice"].format(total=total, detail=detail)}</span>'
         '</div>')
     return nav
 
 
 # pylint: disable=too-many-locals,too-many-arguments,too-many-positional-arguments
-def _coverage_html(report: VerifyReport) -> str:
+def _coverage_html(report: VerifyReport, language: str = "zh") -> str:
     """Per-channel coverage table (empty when the report has no frames)."""
     if not report.channel_frames:
         return ""
+    text = report_text(language)
     rows = []
     for channel in sorted(report.channel_frames):
         protected = report.channel_protected_ids.get(channel, 0)
@@ -349,25 +354,29 @@ def _coverage_html(report: VerifyReport) -> str:
         dbc = report.channel_dbc.get(channel, "")
         suffix = f"(DBC: {escape(dbc)})" if dbc else ""
         if code == "low_match":
-            text = (f"CH{channel} 仅匹配 {warning['matched']}/"
-                    f"{warning['protected']} 个受保护 CAN ID {suffix}")
+            line = text["cov_warn_low_match"].format(
+                channel=channel, matched=warning['matched'],
+                protected=warning['protected'], suffix=suffix)
         elif code == "no_protection":
-            text = f"CH{channel} 有 {warning['frames']} 帧但没有受保护信号 {suffix}"
+            line = text["cov_warn_no_protection"].format(
+                channel=channel, frames=warning['frames'], suffix=suffix)
         elif code == "no_frames":
-            text = (f"CH{channel} 的 DBC 定义了 {warning['protected']} 个受保护 ID,"
-                    f"但 trace 中没有该通道的帧 {suffix}")
+            line = text["cov_warn_no_frames"].format(
+                channel=channel, protected=warning['protected'], suffix=suffix)
         else:
             continue
-        warnings.append(f"<div>⚠ {text}</div>")
+        warnings.append(f"<div>⚠ {line}</div>")
     warning_html = (f'<div class="coverage-warnings">{"".join(warnings)}</div>'
                     if warnings else "")
     return f"""
 <div class="coverage">
-  <h2>通道覆盖率</h2>
+  <h2>{text["coverage_title"]}</h2>
   <div class="coverage-table-wrap">
   <table>
-    <thead><tr><th>通道</th><th>DBC</th><th>帧数</th><th>已校验帧</th>
-      <th>受保护 ID</th><th>匹配 ID</th><th>匹配率</th><th>未校验 ID</th></tr></thead>
+    <thead><tr><th>{text["cov_channel"]}</th><th>{text["cov_dbc"]}</th>
+      <th>{text["cov_frames"]}</th><th>{text["cov_verified_frames"]}</th>
+      <th>{text["cov_protected_ids"]}</th><th>{text["cov_matched_ids"]}</th>
+      <th>{text["cov_match_rate"]}</th><th>{text["cov_unverified_ids"]}</th></tr></thead>
     <tbody>{''.join(rows)}</tbody>
   </table>
   </div>
@@ -375,39 +384,41 @@ def _coverage_html(report: VerifyReport) -> str:
 </div>"""
 
 
-def _page_html(report: VerifyReport, sections: list[str], stats: dict,
-               channels: set[int], dbc_display: str, charts_html: str,
-               ch_buttons: str, nav: str, note: str = "",
-               page_meta: dict | None = None,
-               search_index: list | None = None,
-               embedded_pages: list[str] | None = None) -> str:
-    """Build the single-file report shell with embedded page chunks."""
+def _shell_head(report: VerifyReport, stats: dict, channels: set[int],
+                dbc_display: str, charts_html: str, ch_buttons: str,
+                nav: str, note: str = "", *, multipage: bool,
+                language: str = "zh") -> str:
+    """Report document prefix, ending with the open frame container.
+
+    The caller streams the frame sections (or closes the empty container when
+    pages are embedded) and writes the script tail.
+    """
+    text = report_text(language)
     note_html = (f'<div class="report-note">{escape(note)}</div>' if note else "")
-    meta_json = _json_for_script(page_meta or {"page": 1, "total": 1})
-    index_json = _json_for_script(search_index or [])
-    pages_json = (_json_for_script(embedded_pages)
-                  if embedded_pages is not None else "null")
-    loading_style = "" if embedded_pages is not None else ' style="display:none"'
-    coverage_html = _coverage_html(report)
+    loading_style = "" if multipage else ' style="display:none"'
+    coverage_html = _coverage_html(report, language)
     if stats['check_fail']:
-        banner_class, banner_label = "fail", "检测到失败"
+        banner_class, banner_label = "fail", text["banner_fail_label"]
         # Count the failures, not the passes: "检测到失败 221910/222782 项
         # · 99.6%" read as "99.6% failed" on a run with 0.4% failures.
-        banner_detail = (f"{stats['check_fail']} 项失败 / 共 {stats['check_total']} 项 "
-                         f"· 通过率 {stats['check_rate']}")
+        banner_detail = text["banner_fail_detail"].format(
+            fail=stats['check_fail'], total=stats['check_total'],
+            rate=stats['check_rate'])
     else:
-        banner_class, banner_label = ("pass", "全部校验通过")
+        banner_class, banner_label = ("pass", text["banner_pass_label"])
         if stats['check_total'] == 0:
-            banner_class, banner_label = "empty", "未执行校验"
-        banner_detail = (f"{stats['check_pass']}/{stats['check_total']} 项 "
-                         f"· {stats['check_rate']}")
+            banner_class, banner_label = "empty", text["banner_empty_label"]
+        banner_detail = text["banner_pass_detail"].format(
+            passed=stats['check_pass'], total=stats['check_total'],
+            rate=stats['check_rate'])
+    generated = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
     html = f"""<!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="{text['html_lang']}" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="dark light">
-<title>CanVouch 校验报告</title>
+<title>{text["report_title"]}</title>
 <style>
 {CSS}
 </style>
@@ -429,21 +440,22 @@ try {{
     <circle cx="44" cy="16" r="5" fill="#c2470c"/>
   </svg>
   <div class="masthead-copy">
-    <h1>CanVouch 校验报告</h1>
-    <p class="report-sub">CAN 保护校验 · CRC / Rolling Counter / E2E</p>
+    <h1>{text["report_title"]}</h1>
+    <p class="report-sub">{text["report_subtitle"]}</p>
   </div>
   <button id="reportThemeToggle" class="masthead-btn" type="button"
-          aria-label="切换到亮色主题" title="切换到亮色主题"
+          aria-label="{text["theme_switch_to_light"]}"
+          title="{text["theme_switch_to_light"]}"
           onclick="toggleReportTheme()">
     <span id="reportThemeIcon" aria-hidden="true">&#9728;</span>
-    <span id="reportThemeLabel">亮色</span>
+    <span id="reportThemeLabel">{text["theme_light_label"]}</span>
   </button>
 </div>
 <div class="info-bar">
   DBC: {escape(dbc_display)}<br>
   Trace: {escape(report.trace_path or '')}<br>
-  通道数: {len(channels)}<br>
-  生成时间: {datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")}{stats['dlc_note_html']}
+  {text["channels_count"].format(count=len(channels))}<br>
+  {text["generated_at"].format(time=generated)}{stats['dlc_note_html']}
 </div>
 {note_html}
 <div class="verdict-banner {banner_class}">
@@ -451,19 +463,19 @@ try {{
   <span class="detail">{banner_detail}</span>
 </div>
 <div class="summary-cards">
-  <div class="card"><div class="label">帧数</div>
+  <div class="card"><div class="label">{text["card_frames"]}</div>
     <div class="value">{report.total_frames}</div></div>
-  <div class="card{' fail' if stats['check_fail'] else ' pass'}"><div class="label">校验通过</div>
+  <div class="card{' fail' if stats['check_fail'] else ' pass'}"><div class="label">{text["card_checks_passed"]}</div>
     <div class="value">{stats['check_pass']}/{stats['check_total']}</div></div>
-  <div class="card{' fail' if stats['check_fail'] else ' pass'}"><div class="label">通过率</div>
+  <div class="card{' fail' if stats['check_fail'] else ' pass'}"><div class="label">{text["card_pass_rate"]}</div>
     <div class="value">{stats['check_rate']}</div></div>
-  <div class="card{' fail' if stats['crc_fail'] else ' pass'}"><div class="label">CRC 通过</div>
+  <div class="card{' fail' if stats['crc_fail'] else ' pass'}"><div class="label">{text["card_crc_passed"]}</div>
     <div class="value">{stats['crc_pass']}/{stats['crc_total']}</div></div>
-  <div class="card{' fail' if stats['crc_fail'] else ' pass'}"><div class="label">CRC 通过率</div>
+  <div class="card{' fail' if stats['crc_fail'] else ' pass'}"><div class="label">{text["card_crc_rate"]}</div>
     <div class="value">{stats['crc_rate']}</div></div>
-  <div class="card{' fail' if stats['rc_fail'] else ' pass'}"><div class="label">RC 通过</div>
+  <div class="card{' fail' if stats['rc_fail'] else ' pass'}"><div class="label">{text["card_rc_passed"]}</div>
     <div class="value">{stats['rc_pass']}/{stats['rc_total']}</div></div>
-  <div class="card{' fail' if stats['rc_fail'] else ' pass'}"><div class="label">RC 通过率</div>
+  <div class="card{' fail' if stats['rc_fail'] else ' pass'}"><div class="label">{text["card_rc_rate"]}</div>
     <div class="value">{stats['rc_rate']}</div></div>
 </div>
 {coverage_html}
@@ -471,44 +483,32 @@ try {{
 {charts_html}
 {nav}
 
-<div class="filter-bar" role="group" aria-label="报告筛选">
-  <button class="active" data-filter="all" aria-pressed="true" onclick="showAll()">全部帧</button>
-  <button data-filter="errors" aria-pressed="false" onclick="showErrors()">仅失败</button>
+<div class="filter-bar" role="group" aria-label="{text["filter_bar_aria"]}">
+  <button class="active" data-filter="all" aria-pressed="true" onclick="showAll()">{text["filter_all"]}</button>
+  <button data-filter="errors" aria-pressed="false" onclick="showErrors()">{text["filter_failures"]}</button>
   {ch_buttons}
   <span class="sep">|</span>
-  <label class="sr-only" for="searchInput">搜索 ID / 信号 / 报文名</label>
+  <label class="sr-only" for="searchInput">{text["search_label"]}</label>
   <input id="searchInput" type="search"
-         placeholder="搜索 ID / 信号 / 报文名（跨页）"
-         aria-label="搜索 ID / 信号 / 报文名（跨页）" oninput="searchFrames()">
+         placeholder="{text["search_placeholder"]}"
+         aria-label="{text["search_placeholder"]}" oninput="searchFrames()">
   <span class="sep">|</span>
-  <button onclick="expandAll()">展开全部</button>
-  <button onclick="collapseAll()">折叠全部</button>
+  <button onclick="expandAll()">{text["expand_all"]}</button>
+  <button onclick="collapseAll()">{text["collapse_all"]}</button>
 </div>
 <div id="searchSummary" class="search-summary" style="display:none"></div>
 
-<div class="hex-legend" aria-label="十六进制高亮图例">
-  <span class="hex-legend-title">十六进制高亮：</span>
-  <span class="hex-byte crc-pass" title="示例：CRC 校验一致的字节">示例</span> CRC 一致
-  <span class="hex-byte crc-fail" title="示例：CRC 校验不一致的字节">示例</span> CRC 不一致
-  <span class="hex-byte rc-pass" title="示例：Rolling Counter 一致的字节">示例</span> RC 一致
-  <span class="hex-byte rc-fail" title="示例：Rolling Counter 异常的字节">示例</span> RC 异常
+<div class="hex-legend" aria-label="{text["legend_aria"]}">
+  <span class="hex-legend-title">{text["legend_title"]}</span>
+  <span class="hex-byte crc-pass" title="{text["legend_crc_pass_title"]}">{text["legend_example"]}</span> {text["legend_crc_pass_label"]}
+  <span class="hex-byte crc-fail" title="{text["legend_crc_fail_title"]}">{text["legend_example"]}</span> {text["legend_crc_fail_label"]}
+  <span class="hex-byte rc-pass" title="{text["legend_rc_pass_title"]}">{text["legend_example"]}</span> {text["legend_rc_pass_label"]}
+  <span class="hex-byte rc-fail" title="{text["legend_rc_fail_title"]}">{text["legend_example"]}</span> {text["legend_rc_fail_label"]}
 </div>
 
-<div id="frameLoading" class="frame-loading"{loading_style}>正在加载第 1 页…</div>
+<div id="frameLoading" class="frame-loading"{loading_style}>{text["loading_page"].format(page=1)}</div>
 <div id="framesStart"></div>
-<div id="frameContainer">{''.join(sections)}</div>
-
-</div>
-<script>
-window.REPORT_META = {meta_json};
-window.REPORT_INDEX = {index_json};
-window.REPORT_PAGES = {pages_json};
-</script>
-<script>
-{report_script()}
-</script>
-</body>
-</html>"""
+<div id="frameContainer">"""
     return html
 
 
@@ -569,57 +569,73 @@ def _build_search_index(records: list[tuple], page_size: int,
     return result
 
 
-def _render_sections(page_records: list[tuple], report: VerifyReport) -> list[str]:
-    """Render one internal page's frame sections."""
-    lazy_sections = len(page_records) > LAZY_SECTION_THRESHOLD
-    sections = []
-    for key, f_verdicts, fdata in page_records:
+def _iter_sections(records: list[tuple], report: VerifyReport,
+                   language: str, start: int = 0, end: int | None = None):
+    """Yield one internal page's frame sections in order.
+
+    Sections are generated and written one at a time so a report larger than
+    memory never has to exist as a single Python string.
+    """
+    end = len(records) if end is None else end
+    lazy_sections = (end - start) > LAZY_SECTION_THRESHOLD
+    for index in range(start, end):
+        key, f_verdicts, fdata = records[index]
         fid, ch = key[1], key[2]
         fname = report.get_frame_name(fid, ch)
         dbc_src = report.get_frame_dbc_source(fid, ch)
-        sections.append(_build_frame_html(
+        yield _build_frame_html(
             f_verdicts, fdata, fname, channel=ch, dbc_source=dbc_src,
-            lazy_body=lazy_sections))
-    return sections
+            lazy_body=lazy_sections, language=language)
 
 
-def write_html(report: VerifyReport, file_path: str, only_failures: bool = False,
-               max_sections: int | None = None,
-               written_paths: list[str] | None = None) -> str:
-    """Write verification results to ONE self-contained HTML file with hex view.
+def _iter_base64_chunks(raw_chunks):
+    """Incrementally base64-encode byte chunks (3-byte carry across chunks).
 
-    Features:
-    - Channel display and per-channel filtering
-    - DBC source tag for each frame
-    - Full payload hex dump with CRC/RC highlighting
-    - Hover tooltips, collapsible sections, filter buttons, cross-page search
-
-    Frame sections are paginated inside that one file, never truncated:
-    pages beyond the first are gzip+base64 chunks inflated on demand by the
-    page script, so only the current page enters the DOM while every frame
-    stays embedded. A smaller report (one page) is written as static HTML.
-
-    ``max_sections`` is the number of frame sections per internal page
-    (``None`` → ``SPLIT_MAX_SECTIONS``); 0 puts every section on one page.
-    ``only_failures`` filters FRAMES, not verdicts inside a frame: a failing
-    frame keeps its passing CRC/RC verdicts too, otherwise the reader cannot
-    tell a wrong CRC with a healthy counter from missing protection data.
-
-    Args:
-        written_paths: Optional list; receives the single written report path.
-
-    Returns:
-        Notice for the caller (empty string). The frame-cap notice is written
-        into the HTML only: callers already surface ``report.frames_truncated``
-        themselves, so returning it too produced duplicate warning boxes.
+    The concatenated output equals ``base64.b64encode(b"".join(raw_chunks))``
+    without holding the encoded page in memory.
     """
+    pending = b""
+    for raw in raw_chunks:
+        if not raw:
+            continue
+        data = pending + raw
+        cut = len(data) - (len(data) % 3)
+        if cut:
+            yield base64.b64encode(data[:cut]).decode("ascii")
+        pending = data[cut:]
+    if pending:
+        yield base64.b64encode(pending).decode("ascii")
+
+
+def _iter_page_base64(section_html_iter):
+    """Stream one page's sections as gzip+base64 text fragments."""
+    compressor = zlib.compressobj(9, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+
+    def compressed():
+        for chunk in section_html_iter:
+            out = compressor.compress(chunk.encode("utf-8"))
+            if out:
+                yield out
+        tail = compressor.flush()
+        if tail:
+            yield tail
+
+    yield from _iter_base64_chunks(compressed())
+
+
+# pylint: disable=too-many-locals,too-many-branches,too-many-statements
+def _write_html_stream(report: VerifyReport, stream,
+                       only_failures: bool = False,
+                       max_sections: int | None = None,
+                       language: str = "zh") -> None:
+    """Stream the single-file HTML report to a text stream one section at a time."""
+    language = normalize_report_language(language)
+    text = report_text(language)
     page_size = SPLIT_MAX_SECTIONS if max_sections is None else max_sections
     notes: list[str] = []
     if report.frames_truncated:
-        notes.append(
-            f"只校验了前 {report.frame_limit} 帧(帧上限),"
-            "其余帧未校验 — 通过率仅代表这部分帧")
-    note = ";".join(notes)
+        notes.append(text["note_frame_cap"].format(limit=report.frame_limit))
+    note = text["note_join"].join(notes)
 
     # "Only failures" filters FRAMES, not verdicts inside a frame: a failing
     # frame keeps its passing CRC/RC verdicts too, otherwise the reader cannot
@@ -647,12 +663,12 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
         records.append((key, f_verdicts, fdata))
         channels.add(ch)
 
-    effective_size = page_size if page_size > 0 else len(records)
+    total_sections = len(records)
+    effective_size = page_size if page_size > 0 else total_sections
     if page_size > 0:
-        pages = [records[i:i + page_size]
-                 for i in range(0, len(records), page_size)] or [[]]
+        total_pages = max(1, (total_sections + page_size - 1) // page_size)
     else:
-        pages = [records]
+        total_pages = 1
     search_index = _build_search_index(records, effective_size, report)
 
     # Compute separate CRC and RC stats. RC is counted by sample: failing
@@ -668,9 +684,9 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
 
     # RC trend charts live once in the shared shell (not per embedded page).
     rc_charts_html = _build_rc_charts(
-        report, only_failures=only_failures)
+        report, only_failures=only_failures, language=language)
     # DLC gate diagnostics — only shown when the gate actually skipped frames
-    dlc_note = (f"DLC 不匹配跳过: {report.dlc_mismatch_skipped} 帧"
+    dlc_note = (text["dlc_note"].format(count=report.dlc_mismatch_skipped)
                 if report.dlc_mismatch_skipped else "")
     stats = {
         "crc_total": crc_total, "crc_pass": crc_pass,
@@ -695,25 +711,89 @@ def write_html(report: VerifyReport, file_path: str, only_failures: bool = False
             ch_buttons += (f'<button data-filter="ch{ch}" '
                            f'onclick="showChannel({ch})">CH{ch}</button>')
 
-    embedded_pages = None
-    static_sections: list[str] = []
-    if len(pages) > 1:
-        embedded_pages = []
-        for page_records in pages:
-            chunk_html = "".join(_render_sections(page_records, report))
-            gz = gzip.compress(chunk_html.encode("utf-8"), compresslevel=9)
-            embedded_pages.append(base64.b64encode(gz).decode("ascii"))
-    else:
-        static_sections = _render_sections(pages[0], report)
-    nav = (_page_nav(len(pages), len(records), effective_size)
-           if len(pages) > 1 else "")
-    html = _page_html(report, static_sections, stats, channels, dbc_display,
-                      rc_charts_html, ch_buttons, nav, note,
-                      page_meta={"page": 1, "total": len(pages)},
-                      search_index=search_index,
-                      embedded_pages=embedded_pages)
-    with open(file_path, "w", encoding="utf-8") as f:
-        f.write(html)
+    multipage = total_pages > 1
+    nav = (_page_nav(total_pages, total_sections, effective_size,
+                     language=language) if multipage else "")
+    meta_json = json_for_script({"page": 1, "total": total_pages})
+    index_json = json_for_script(search_index)
+    script = report_script(language)
+
+    stream.write(_shell_head(
+        report, stats, channels, dbc_display, rc_charts_html, ch_buttons,
+        nav, note, multipage=multipage, language=language))
+    if not multipage:
+        for section in _iter_sections(records, report, language):
+            stream.write(section)
+        stream.write("</div>\n\n</div>\n<script>\n")
+        stream.write(f"window.REPORT_META = {meta_json};\n")
+        stream.write(f"window.REPORT_INDEX = {index_json};\n")
+        stream.write("window.REPORT_PAGES = null;\n")
+        stream.write("</script>\n<script>\n")
+        stream.write(script)
+        stream.write("\n</script>\n</body>\n</html>")
+        return
+
+    # Pages beyond the first are gzip+base64 chunks; stream each page's
+    # compressed string into the REPORT_PAGES array without buffering it.
+    stream.write("</div>\n\n</div>\n<script>\n")
+    stream.write(f"window.REPORT_META = {meta_json};\n")
+    stream.write(f"window.REPORT_INDEX = {index_json};\n")
+    stream.write("window.REPORT_PAGES = [\n")
+    for page_index in range(total_pages):
+        if page_index:
+            stream.write(",\n")
+        start = page_index * effective_size
+        end = min(start + effective_size, total_sections)
+        stream.write('"')
+        sections = _iter_sections(records, report, language, start, end)
+        for fragment in _iter_page_base64(sections):
+            stream.write(fragment)
+        stream.write('"')
+    stream.write("\n];\n</script>\n<script>\n")
+    stream.write(script)
+    stream.write("\n</script>\n</body>\n</html>")
+
+
+def write_html(report: VerifyReport, file_path: str, only_failures: bool = False,
+               max_sections: int | None = None,
+               written_paths: list[str] | None = None,
+               language: str = "zh") -> str:
+    """Write verification results to ONE self-contained HTML file with hex view.
+
+    Features:
+    - Channel display and per-channel filtering
+    - DBC source tag for each frame
+    - Full payload hex dump with CRC/RC highlighting
+    - Hover tooltips, collapsible sections, filter buttons, cross-page search
+    - Chinese (default) or English UI copy via ``language``
+
+    Frame sections are paginated inside that one file, never truncated:
+    pages beyond the first are gzip+base64 chunks inflated on demand by the
+    page script, so only the current page enters the DOM while every frame
+    stays embedded. A smaller report (one page) is written as static HTML.
+
+    The document is streamed to disk one section at a time; neither the frame
+    sections nor the embedded page chunks are accumulated in memory.
+
+    ``max_sections`` is the number of frame sections per internal page
+    (``None`` → ``SPLIT_MAX_SECTIONS``); 0 puts every section on one page.
+    ``only_failures`` filters FRAMES, not verdicts inside a frame: a failing
+    frame keeps its passing CRC/RC verdicts too, otherwise the reader cannot
+    tell a wrong CRC with a healthy counter from missing protection data.
+
+    Args:
+        written_paths: Optional list; receives the single written report path.
+        language: ``zh`` (default) or ``en``.
+
+    Returns:
+        Notice for the caller (empty string). The frame-cap notice is written
+        into the HTML only: callers already surface ``report.frames_truncated``
+        themselves, so returning it too produced duplicate warning boxes.
+    """
+    normalize_report_language(language)
+    with open(file_path, "w", encoding="utf-8") as stream:
+        _write_html_stream(report, stream, only_failures,
+                           max_sections=max_sections, language=language)
     if written_paths is not None:
         written_paths.append(file_path)
     return ""

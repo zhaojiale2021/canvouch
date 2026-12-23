@@ -311,6 +311,10 @@ cli.add_command(codegen_cmd)
 @click.option("--max-report-sections", type=int, default=None,
               help="Frame sections per internal page of the single HTML report "
                    "(0 = all on one page, default 1000); never truncated")
+@click.option("--report-language", "report_language", default="zh",
+              type=click.Choice(["zh", "en"], case_sensitive=False),
+              show_default=True,
+              help="HTML report language: zh (Chinese) or en (English)")
 @click.option("--max-frames", type=click.IntRange(min=0),
               default=DEFAULT_MAX_FRAMES,
               help="Maximum frames to process (0 = unlimited, default 6000)")
@@ -357,6 +361,7 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
            dataid_mapping_file, dataid_position, dataid_byte_order, dataid_default,
            dbc_merge, frame_ids, output_fmt, output_file,
            only_failures, show_all, group_by, max_report_sections, max_frames,
+           report_language,
            verbose, fail_on_failure, min_pass_rate, allow_empty,
            allow_truncated, json_file, junit_xml, sarif_path, baseline_path,
            min_coverage, min_protected_id_coverage, min_signal_coverage):
@@ -457,6 +462,7 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
     cfg.output_file = output_file or ""
     cfg.only_failures = only_failures
     cfg.max_report_sections = max_report_sections
+    cfg.output_language = report_language
 
     if verbose:
         _echo_verbose_config(cfg, None, cfg.traces, err=output_fmt == "json")
@@ -505,7 +511,8 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
                                                index=index),
                            only_failures,
                            cfg.max_report_sections,
-                           show_all=show_all, group_by=group_by)
+                           show_all=show_all, group_by=group_by,
+                           language=cfg.output_language)
     # With --output json and no file, stdout is the JSON document: keep every
     # CI message on stderr so ``json.loads(stdout)`` stays valid.
     json_to_stdout = output_fmt == "json" and not (json_file or output_file)
@@ -673,7 +680,8 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
                            _report_output_path(cfg.output_file, report, multiple_reports,
                                                index=index),
                            cfg.only_failures, cfg.max_report_sections,
-                           show_all=show_all, group_by=group_by)
+                           show_all=show_all, group_by=group_by,
+                           language=cfg.output_language)
     # With output.format=json and no output.file, stdout is the JSON document.
     json_to_stdout = cfg.output_format == "json" and not cfg.output_file
     write_ci_reports(reports, junit_xml, sarif_path, err=json_to_stdout)

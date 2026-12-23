@@ -66,7 +66,8 @@ def _print_summary(report):
 # pylint: disable=too-many-arguments,too-many-positional-arguments
 def _output_report(report, output_fmt: str, output_file: str,
                    only_failures: bool, max_sections: int | None = None,
-                   *, show_all: bool = False, group_by: str = "signal"):
+                   *, show_all: bool = False, group_by: str = "signal",
+                   language: str = "zh"):
     """Render verification report as table or HTML, then print the summary."""
     if output_fmt == "html":
         path = output_file or "crc_report.html"
@@ -74,7 +75,8 @@ def _output_report(report, output_fmt: str, output_file: str,
         try:
             prepare_output_path(path)
             note = write_html(report, path, only_failures,
-                              max_sections=max_sections, written_paths=written)
+                              max_sections=max_sections, written_paths=written,
+                              language=language)
         except OSError as exc:
             raise click.ClickException(f"Cannot write {path}: {exc}") from exc
         if note:

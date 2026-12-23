@@ -137,9 +137,13 @@ consumes `verify/` models only.
   (`SPLIT_MAX_SECTIONS` / `output.max_report_sections`, default 1 000 per
   page; 0 = all on one page), extra pages are gzip+base64 embedded chunks
   decompressed on demand (`html_js.py`), and a shared message-level index
-  powers cross-page search. Data is never truncated; no sibling `_pN.html`
-  files are written. Aggregates always count frames/samples, never folded
-  verdicts.
+  powers cross-page search. Sections and base64 fragments stream to the file
+  incrementally instead of building the whole document in memory. Report copy
+  is localized (`report/i18n.py`: Chinese default, English via
+  `output.language` / `--report-language` / web `report_language`); the English
+  report is opt-in and the default Chinese literals stay exact. Data is never
+  truncated; no sibling `_pN.html` files are written. Aggregates always count
+  frames/samples, never folded verdicts.
 - **`cli/`** — `main.py` owns command wiring and argument parsing; `output.py`
   owns the table/JSON/HTML rendering (aggregated default, `--show-all` raw
   view, split-part notices); `infer.py` / `protect.py` own the no-DBC

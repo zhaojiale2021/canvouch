@@ -473,6 +473,15 @@
         "file": {
           "type": "string"
         },
+        "language": {
+          "type": "string",
+          "enum": [
+            "zh",
+            "en"
+          ],
+          "default": "zh",
+          "description": "HTML report language: zh (Chinese, default) or en (English)."
+        },
         "only_failures": {
           "type": "boolean",
           "default": false

@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
+from crc_checker.core.language import normalize_report_language
 from crc_checker.env import getenv
 from crc_checker.file_types import TRACE_EXTENSIONS
 from crc_checker.verify.cancellation import VerificationCancelled
@@ -166,6 +167,16 @@ def _parse_bool(raw: str) -> bool:
     return raw.strip().lower() == "true"
 
 
+def _parse_report_language(raw: str) -> str | None:
+    """Blank = use the project config; otherwise validate zh/en."""
+    if not raw.strip():
+        return None
+    try:
+        return normalize_report_language(raw)
+    except ValueError as exc:
+        raise HTTPException(400, "报告语言仅支持 zh 或 en") from exc
+
+
 def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too-many-statements,too-many-locals
     """Build the ASGI app (``store`` is injectable for tests)."""
     data_root = data_dir()
@@ -259,7 +270,8 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     def enqueue(project: Project, trace_path: Path, trace_name: str,
                 frame_limit: int | None, only_failures: bool, run_id: str,
-                upload_dir: Path | None) -> dict:
+                upload_dir: Path | None,
+                report_language: str | None = None) -> dict:
         """Register and schedule a staged run; caller owns staging on errors."""
         job = job_registry.create(run_id)
         if job is None:
@@ -277,7 +289,8 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
                         job.job_id, run_store.runs_dir,
                         frame_progress_callback=lambda done, _total:
                             job_registry.progress(job.job_id, done),
-                        cancellation_token=job.token)
+                        cancellation_token=job.token,
+                        report_language=report_language)
                 finally:
                     # Delete staged uploads before publishing the result: once
                     # finish_success flips the job status, clients may read it
@@ -416,12 +429,14 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         file: UploadFile = File(...),
         max_frames: str = Form(""),
         only_failures: str = Form("false"),
+        report_language: str = Form(""),
     ) -> dict:
         """Verify one uploaded trace against a project's config."""
         project = get_project(project_id)
         if project is None:
             raise HTTPException(404, f"未知项目: {project_id}")
         frame_limit = _parse_frame_limit(max_frames)
+        language = _parse_report_language(report_language)
 
         run_id = secrets.token_urlsafe(9)
         upload_dir = uploads_dir / run_id
@@ -429,7 +444,8 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         try:
             trace_path = await _save_upload(file, run_id, budget)
             result = enqueue(project, trace_path, trace_path.name, frame_limit,
-                             _parse_bool(only_failures), run_id, upload_dir)
+                             _parse_bool(only_failures), run_id, upload_dir,
+                             language)
         except BaseException:
             shutil.rmtree(upload_dir, ignore_errors=True)
             raise
@@ -441,6 +457,7 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         trace_name: str = Form(...),
         max_frames: str = Form(""),
         only_failures: str = Form("false"),
+        report_language: str = Form(""),
     ) -> dict:
         """Verify a trace shipped with a project, without uploading it.
 
@@ -456,10 +473,11 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
         if not trace_path.is_file():
             raise HTTPException(404, f"示例 trace 不存在: {trace_name}")
         frame_limit = _parse_frame_limit(max_frames)
+        language = _parse_report_language(report_language)
 
         run_id = secrets.token_urlsafe(9)
         result = enqueue(project, trace_path, trace_name, frame_limit,
-                         _parse_bool(only_failures), run_id, None)
+                         _parse_bool(only_failures), run_id, None, language)
         return result
 
     @api.get("/api/jobs/{job_id}", response_model=JobState)

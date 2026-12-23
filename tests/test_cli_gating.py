@@ -87,6 +87,51 @@ class TestExitCodes:
                             gate_requested=True, require_each_report=True)
 
 
+class TestReportLanguage:
+    """HTML reports can be written in English from config or CLI flag."""
+
+    def test_run_config_output_language_writes_english(self, tmp_path):
+        """output.language=en produces an English single-file report."""
+        report = tmp_path / "report.html"
+        config = _config(
+            tmp_path, "example.blf",
+            output={"format": "html", "file": str(report), "language": "en"},
+            filter={"max_frames": 20},
+        )
+        result = _run("-c", config)
+        assert result.exit_code == 0, result.output
+        text = report.read_text(encoding="utf-8")
+        assert '<html lang="en"' in text
+        assert "CanVouch Verification Report" in text
+        assert "CanVouch 校验报告" not in text
+
+    def test_verify_report_language_flag_writes_english(self, tmp_path):
+        """--report-language en overrides the default Chinese report copy."""
+        report = tmp_path / "verify.html"
+        result = CliRunner().invoke(cli, [
+            "verify", "--dbc", str(EXAMPLE / "dbc"),
+            "--trace", str(EXAMPLE / "trace" / "example.blf"),
+            "--algo", "CRC8/SAE-J1850",
+            "--output", "html", "--output-file", str(report),
+            "--report-language", "EN", "--max-frames", "20",
+        ])
+        assert result.exit_code == 0, result.output
+        text = report.read_text(encoding="utf-8")
+        assert '<html lang="en"' in text
+        assert "CanVouch Verification Report" in text
+
+    def test_verify_rejects_unknown_report_language(self):
+        """Unknown language codes are a usage error, not a silent fallback."""
+        result = CliRunner().invoke(cli, [
+            "verify", "--dbc", str(EXAMPLE / "dbc"),
+            "--trace", str(EXAMPLE / "trace" / "example.blf"),
+            "--algo", "CRC8/SAE-J1850",
+            "--report-language", "fr",
+        ])
+        assert result.exit_code != 0
+        assert "report-language" in result.output
+
+
 class TestVerifyFlags:
     """Flag-driven ``verify`` stays consistent with ``run``'s expectations."""
 

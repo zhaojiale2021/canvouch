@@ -101,7 +101,12 @@ fallbacks). See [docs/web-api.md](docs/web-api.md).
   block-counter exclusion, DBC-comment classification; all YAML-driven.
 - **Trace formats** — BLF, ASC, MF4/MDF4, TRC, CSV, LOG, SQLite.
 - **Large traces** — streaming verification, cached CRC engines, decimated RC
-  trend charts, single-file report with embedded on-demand pages (never truncated).
+  trend charts, single-file report with embedded on-demand pages (never
+  truncated) written section-by-section so the HTML never has to be held in
+  memory at once.
+- **Report language** — Chinese by default; set `output.language` to `en` (or
+  pass `--report-language en`, or pick English in the web UI) for an English
+  report.
 - **DataID tables** — `.xlsx`, `.xls` and JSON with named column layouts.
 - **No DBC?** — `canvouch infer` recovers CRC position/algorithm and implicit
   DataID from a trace; `canvouch discover` recovers a runnable config from a DBC.

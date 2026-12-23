@@ -193,6 +193,7 @@ export function verifyTrace({
   file,
   maxFrames = null,
   onlyFailures = false,
+  reportLanguage = '',
   onProgress,
   signal,
 }) {
@@ -201,6 +202,7 @@ export function verifyTrace({
   form.append('file', file)
   form.append('max_frames', maxFrames === null ? '' : String(maxFrames))
   form.append('only_failures', onlyFailures ? 'true' : 'false')
+  form.append('report_language', reportLanguage || '')
   return uploadRequest('/api/verify', form, { onProgress, signal })
 }
 
@@ -212,6 +214,7 @@ export function verifySample({
   traceName,
   maxFrames = null,
   onlyFailures = false,
+  reportLanguage = '',
   onProgress,
   signal,
 }) {
@@ -220,6 +223,7 @@ export function verifySample({
   form.append('trace_name', traceName)
   form.append('max_frames', maxFrames === null ? '' : String(maxFrames))
   form.append('only_failures', onlyFailures ? 'true' : 'false')
+  form.append('report_language', reportLanguage || '')
   return uploadRequest('/api/verify-sample', form, { onProgress, signal })
 }
 

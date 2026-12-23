@@ -146,6 +146,7 @@ npm run build              # 构建到 webapp/static/dist，提交后部署机 g
 | `file` | 是 | trace 文件（BLF/ASC/MF4/MDF4/TRC/CSV/LOG/SQLite） |
 | `max_frames` | 否 | 帧数上限：`""`=用项目配置默认，`0`=不限，`N`=前 N 帧 |
 | `only_failures` | 否 | `"true"` 时 HTML 报告只保留含失败校验的帧(帧内通过的校验仍显示) |
+| `report_language` | 否 | HTML 报告语言：`""`=用项目配置 `output.language`（默认 `zh`），`zh` 或 `en`；其他值返回 400 `报告语言仅支持 zh 或 en` |
 
 单文件上限 `CANVOUCH_MAX_UPLOAD_MB`（默认 200MB），单次请求合计上限
 `CANVOUCH_MAX_REQUEST_MB`（默认 400MB）。请求必须带 `Content-Length`；分块传输
@@ -182,7 +183,10 @@ npm run build              # 构建到 webapp/static/dist，提交后部署机 g
 `500` 和通用 `{"message":"..."}`。报告渲染失败时任务仍可成功，但 `result.report_url` 为空。
 HTML 报告始终是**一个自包含文件**（不截断数据）：大报告按帧段内部分页（默认每页
 1000 段），后续页以 gzip+base64 内嵌并由页面脚本按需解压渲染，只挂载当前页 DOM；
-顶部有首页/上一页/下一页/末页/跳页，搜索框内嵌跨页索引可按页码跳转。`result` 里仍带
+顶部有首页/上一页/下一页/末页/跳页，搜索框内嵌跨页索引可按页码跳转。报告在服务端
+按帧段与 base64 分片流式写入，不在内存中拼装整份 HTML。项目配置的
+`output.language`（`zh` 默认 / `en`）决定报告文案，页面上的报告语言选项或
+`report_language` 字段可覆盖它。`result` 里仍带
 `report_parts`（固定为 1）和 `report_page_urls`（单页地址），不再写 `_pN.html`
 拆分文件，也不生成 zip 包。
 任务状态登记仅保存在当前进程且有界；部署必须使用单 worker，以便状态查询、取消和报告下载命中同一进程。
@@ -207,6 +211,7 @@ verdict 口径。`trace_truncated` 表示 trace 因帧上限被截断，`frames_
 | `trace_name` | 是 | 必须在该项目的 `sample_traces` 列表里 |
 | `max_frames` | 否 | 同 `/api/verify` |
 | `only_failures` | 否 | 同 `/api/verify` |
+| `report_language` | 否 | 同 `/api/verify` |
 
 服务端只接受目录列表里出现过的文件名，浏览器仍不传路径。响应为 HTTP `202`，
 body 与 `/api/verify` 相同（任务状态提交），使用 `GET /api/jobs/{job_id}` 获取完成结果。
