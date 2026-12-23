@@ -1,6 +1,6 @@
 # CanVouch roadmap
 
-Last updated: 2026-12-23 · Current release: **v0.5.0**
+Last updated: 2026-12-23 · Current release: **v0.6.0**
 
 CanVouch verifies that captured CAN traces match the protection the DBC
 promises, from both the CLI and the web UI. Everything listed below is

@@ -82,7 +82,7 @@ Open `http://127.0.0.1:8000`.
 
 ## Package and container releases
 
-Push a `v*` tag such as `v0.5.0` (must match both `crc_checker.__version__`
+Push a `v*` tag such as `v0.6.0` (must match both `crc_checker.__version__`
 and `frontend/package.json`). Release automation:
 
 1. verifies the tag against `crc_checker.__version__` and `frontend/package.json`;
