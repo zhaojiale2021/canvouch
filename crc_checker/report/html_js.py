@@ -6,9 +6,20 @@ module-length limit.
 
 from __future__ import annotations
 
+from crc_checker.report.i18n import json_for_script, report_js_strings
 from crc_checker.report.trends import RC_X0, RC_X1, RC_Y0, RC_Y1
 
 _SCRIPT = r"""
+var REPORT_I18N = __REPORT_I18N__;
+function reportText(key, values) {
+  let text = REPORT_I18N[key] || '';
+  if (values) {
+    Object.keys(values).forEach(function (name) {
+      text = text.split('{' + name + '}').join(String(values[name]));
+    });
+  }
+  return text;
+}
 var reportState = {
   page: 1,
   mode: 'all',
@@ -45,7 +56,7 @@ async function getReportPage(index) {
     return reportState.pageCache.get(index);
   }
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('当前浏览器不支持 DecompressionStream，请使用新版 Chrome / Edge 打开');
+    throw new Error(reportText('js_decompress_unsupported'));
   }
   const b64 = window.REPORT_PAGES[index];
   const bin = atob(b64);
@@ -93,7 +104,7 @@ async function showReportPage(page, opts) {
   updatePageNav(target, total);
   if (loading) {
     loading.style.display = '';
-    loading.textContent = '正在加载第 ' + target + ' 页…';
+    loading.textContent = reportText('js_loading_page', { page: target });
   }
   try {
     let html = '';
@@ -112,7 +123,8 @@ async function showReportPage(page, opts) {
       container.innerHTML = '';
       const msg = document.createElement('div');
       msg.className = 'report-note';
-      msg.textContent = '本页数据解压失败: ' + (err && err.message ? err.message : err);
+      msg.textContent = reportText('js_decompress_failed') +
+        (err && err.message ? err.message : err);
       container.appendChild(msg);
     }
   } finally {
@@ -146,11 +158,12 @@ function renderCrossSearch(raw, q, shown) {
   const pageCount = (window.REPORT_META && window.REPORT_META.total) || 1;
   const head = document.createElement('div');
   head.className = 'search-summary-head';
-  head.textContent = '跨页搜索“' + raw + '”：当前页 ' + shown + ' 帧' +
-    (hits.length
-      ? '，全部 ' + pageCount + ' 页共匹配 ' + hits.length + ' 种报文 / ' +
-        totalHits + ' 帧'
-      : '，全部页无匹配');
+  head.textContent = hits.length
+    ? reportText('js_search_head_match', {
+        query: raw, shown: shown, pages: pageCount,
+        messages: hits.length, frames: totalHits,
+      })
+    : reportText('js_search_head_none', { query: raw, shown: shown });
   box.appendChild(head);
   const maxRows = 60;
   hits.slice(0, maxRows).forEach(m => {
@@ -159,7 +172,8 @@ function renderCrossSearch(raw, q, shown) {
     const label = document.createElement('span');
     label.className = 'search-hit-label';
     label.textContent = 'CH' + m.channel + ' ' + m.id +
-      (m.name ? ' (' + m.name + ')' : '') + ' · ' + m.count + ' 帧';
+      (m.name ? ' (' + m.name + ')' : '') +
+      reportText('js_search_hit_count', { count: m.count });
     row.appendChild(label);
     const pages = m.pages || [];
     if (pageCount > 1 && pages.length) {
@@ -172,7 +186,7 @@ function renderCrossSearch(raw, q, shown) {
         a.className = 'search-page-link' +
           ((reportState.page === n) ? ' cur' : '');
         a.textContent = String(n);
-        a.title = '第 ' + n + ' 页';
+        a.title = reportText('js_page_link_title', { page: n });
         a.addEventListener('click', evt => {
           evt.preventDefault();
           showReportPage(n);
@@ -182,7 +196,7 @@ function renderCrossSearch(raw, q, shown) {
       if (pages.length > limit) {
         const more = document.createElement('span');
         more.className = 'search-page-more';
-        more.textContent = '… 共 ' + pages.length + ' 页';
+        more.textContent = reportText('js_more_pages', { pages: pages.length });
         pagesWrap.appendChild(more);
       }
       row.appendChild(pagesWrap);
@@ -192,7 +206,7 @@ function renderCrossSearch(raw, q, shown) {
   if (hits.length > maxRows) {
     const more = document.createElement('div');
     more.className = 'search-more';
-    more.textContent = '还有 ' + (hits.length - maxRows) + ' 种报文未列出，请缩小关键词';
+    more.textContent = reportText('js_more_hits', { count: hits.length - maxRows });
     box.appendChild(more);
   }
 }
@@ -271,7 +285,7 @@ function toggleRcCharts() {
   if (!body || !btn) return;
   const hidden = body.style.display === 'none';
   body.style.display = hidden ? '' : 'none';
-  btn.textContent = hidden ? '隐藏趋势图' : '查看趋势图';
+  btn.textContent = reportText(hidden ? 'js_hide_trends' : 'js_show_trends');
   btn.setAttribute('aria-pressed', String(!hidden));
 }
 function toggleCleanRcCharts() {
@@ -280,7 +294,7 @@ function toggleCleanRcCharts() {
   if (!body || !btn) return;
   const hidden = body.classList.toggle('hide-clean');
   const count = btn.dataset.cleanCount || '';
-  btn.textContent = (hidden ? '显示无异常信号' : '隐藏无异常信号') +
+  btn.textContent = reportText(hidden ? 'js_show_clean' : 'js_hide_clean') +
     (count ? ' (' + count + ')' : '');
   btn.setAttribute('aria-pressed', String(!hidden));
 }
@@ -288,11 +302,11 @@ function syncReportThemeButton() {
   const dark = document.documentElement.dataset.theme !== 'light';
   const btn = document.getElementById('reportThemeToggle');
   if (!btn) return;
-  const label = dark ? '切换到亮色主题' : '切换到暗色主题';
+  const label = reportText(dark ? 'js_theme_to_light' : 'js_theme_to_dark');
   btn.setAttribute('aria-label', label);
   btn.title = label;
   const text = document.getElementById('reportThemeLabel');
-  if (text) text.textContent = dark ? '亮色' : '暗色';
+  if (text) text.textContent = reportText(dark ? 'js_theme_light' : 'js_theme_dark');
   const icon = document.getElementById('reportThemeIcon');
   if (icon) icon.textContent = dark ? '☀' : '☾';
 }
@@ -406,10 +420,11 @@ document.querySelectorAll('.rc-svg').forEach(svg => {
 """
 
 
-def report_script() -> str:
-    """Return the report JavaScript with RC chart bounds substituted."""
+def report_script(language: str = "zh") -> str:
+    """Return the localized report JavaScript with chart bounds substituted."""
     return (
         _SCRIPT
+        .replace("__REPORT_I18N__", json_for_script(report_js_strings(language)))
         .replace("__RC_X0__", repr(RC_X0))
         .replace("__RC_X1__", repr(RC_X1))
         .replace("__RC_Y0__", repr(RC_Y0))

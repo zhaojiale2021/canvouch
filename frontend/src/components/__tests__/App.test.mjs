@@ -89,6 +89,17 @@ describe('App async verification', () => {
     wrapper.unmount()
   })
 
+  it('提交报告语言选项', async () => {
+    const wrapper = await mountApp()
+    expect(wrapper.text()).toContain('报告语言')
+    wrapper.vm.reportLanguage = 'en'
+    await startSample(wrapper)
+    expect(verifySample).toHaveBeenCalledWith(
+      expect.objectContaining({ reportLanguage: 'en' }),
+    )
+    wrapper.unmount()
+  })
+
   it('shows processed-frame progress and focuses the result on success', async () => {
     fetchJob
       .mockResolvedValueOnce({

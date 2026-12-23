@@ -68,3 +68,28 @@ def parse_ids(values) -> set[int] | None:
             raise click.BadParameter(
                 f"{value!r} is not a CAN id (use 0x123 or 291)") from exc
     return ids
+
+
+def output_targets(sources, output) -> list[tuple[str, Path]]:
+    """Pair input traces with output files, rejecting duplicate targets.
+
+    With several sources ``output`` must be an existing directory; a single
+    source may target a file or go into a directory under its own name.
+    """
+    out = Path(output)
+    if len(sources) > 1:
+        if not out.is_dir():
+            raise click.ClickException(
+                "With several traces, -o/--output must be a directory.")
+        targets = [(source, out / Path(source).name) for source in sources]
+    else:
+        target = out / Path(sources[0]).name if out.is_dir() else out
+        targets = [(sources[0], target)]
+    seen: set[Path] = set()
+    for _source, target in targets:
+        resolved = target.resolve()
+        if resolved in seen:
+            raise click.ClickException(
+                f"Output path collision: {target} would be written twice.")
+        seen.add(resolved)
+    return targets

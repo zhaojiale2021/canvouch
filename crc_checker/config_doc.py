@@ -103,6 +103,7 @@ CONFIG_SCHEMA_DOC = """
   "output": {
     "format": "html",                    // table | html | json
     "file": "report.html",
+    "language": "zh",                    // HTML report language: zh (default) | en
     "only_failures": false,
     // Frame sections per internal page of the single HTML report.
     // All pages are embedded (gzip+base64) in that one file and rendered on

@@ -18,6 +18,7 @@ from crc_checker.config import (
     _TOP_LEVEL_KEYS,  # pylint: disable=protected-access
     generate_example_config,
 )
+from crc_checker.core.language import SUPPORTED_REPORT_LANGUAGES
 from crc_checker.core.models import CHECKSUM_TYPES, VALID_RANGE_MODES
 from crc_checker.crc.presets import get_validation
 
@@ -57,6 +58,13 @@ def test_schema_enums_match_the_python_constants():
         assert set(enum) == VALID_RANGE_MODES
 
 
+def test_schema_report_language_enum_matches_python_constants():
+    """The schema advertises the same output languages the loader accepts."""
+    language = _schema()["properties"]["output"]["properties"]["language"]
+    assert tuple(language["enum"]) == SUPPORTED_REPORT_LANGUAGES
+    assert language["default"] == "zh"
+
+
 @pytest.mark.parametrize("config_path", [
     "examples/example/config.json",
     "examples/example/config_bad.json",
@@ -78,6 +86,7 @@ def test_generated_example_config_validates(tmp_path):
     # profile keys, otherwise users start from a stale example.
     assert "dataid_lists" in generated["crc"]
     assert "p22" in generated["crc"]["_profiles_comment"]
+    assert generated["output"]["language"] in SUPPORTED_REPORT_LANGUAGES
     # A starter config must not warn that its default preset was never
     # verified against real data.
     assert get_validation(generated["crc"]["preset"])[0] == "validated"

@@ -6,14 +6,7 @@ Only used for display: the verification path uses the table-driven engine.
 from __future__ import annotations
 
 from crc_checker.core.models import CRCParams
-
-
-def _reflect(value: int, width: int) -> int:
-    result = 0
-    for bit in range(width):
-        if value & (1 << bit):
-            result |= 1 << (width - 1 - bit)
-    return result
+from crc_checker.crc.engine import reflect_bits
 
 
 def crc_steps(params: CRCParams, data: bytes) -> list[dict]:
@@ -52,9 +45,9 @@ def crc_steps(params: CRCParams, data: bytes) -> list[dict]:
     width = params.width
     # ``init`` is the catalogue (MSB-first) value; the right-shifting loop is
     # the bit-reversed implementation and starts from reflect(init).
-    value = (_reflect(params.initial_value, width) if params.reflect_in
+    value = (reflect_bits(params.initial_value, width) if params.reflect_in
              else params.initial_value) & mask
-    reflected_poly = _reflect(params.polynomial, width)
+    reflected_poly = reflect_bits(params.polynomial, width)
     for index, byte in enumerate(data):
         if params.reflect_in:
             value ^= byte
@@ -71,7 +64,7 @@ def crc_steps(params: CRCParams, data: bytes) -> list[dict]:
                       "crc": value})
 
     if params.reflect_in != params.reflect_out:
-        value = _reflect(value, width)
+        value = reflect_bits(value, width)
     value = (value ^ params.final_xor) & mask
     steps.append({"phase": "final",
                   "label": f"XOR 0x{params.final_xor:X}", "crc": value})

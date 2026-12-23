@@ -36,6 +36,8 @@ canvouch infer -t examples/example/trace/example.blf    # no-DBC CRC/counter/Dat
 canvouch discover -c examples/example/config.json -t examples/example/trace/example.blf
 canvouch discover -d examples/example/dbc -t examples/example/trace/example.blf -o discovered.json
 canvouch protect -c examples/example/config.json --id 0x100 --data "00 00 00 00 00 00 00 00"
+canvouch extract -t examples/example/trace/example.blf --id 0x100 -o 0x100.blf
+canvouch codegen --preset CRC16/CCITT -o crc16_ccitt.h
 canvouch recalc -c examples/example/config.json -t examples/example/trace/example.blf -o recalc.blf
 canvouch run -c examples/example/config.json -v
 canvouch run -c examples/example/config.json --show-all          # every verdict
@@ -74,6 +76,8 @@ consumes `verify/` models only.
   numbers are
   skipped, not guessed). P02/P22 anchor their protected range at the CRC
   field byte, so a leading token byte stays outside the CRC.
+  `codegen.py` emits standalone C headers (constants, lookup table or bitwise
+  loop, streaming update and one-shot checksum) mirroring the engine.
   `diagnostics.py` holds `crc.dataid_lists` and `rc.skip_when` parsing plus
   the run-time P2/22 and width warnings.
   `CRCParams` is frozen and cached by value in `CRCVerifier`.
@@ -92,7 +96,8 @@ consumes `verify/` models only.
 - **`crc_checker/trace/`** — python-can reader; `CanFrame` dataclass.
 - **`crc_checker/protect/`** — `CRCVerifier` (stateless, DataID injection,
   byte-swap, transmitted length/DataID/nibble checks), `writer.py`
-  (`expected_checksum`, `protect_payload`, ASC/BLF `rewrite_trace`) and
+  (`expected_checksum`, `protect_payload`, `extract_trace`, ASC/BLF
+  `rewrite_trace`) and
   `RollingCounterVerifier` (stateful per frame-id/signal; PASS, STALE, SKIP,
   RESET, INVALID plus AUTOSAR-style `e2e_status`: Ok / OkSomeLost / Repeated /
   WrongSequence / CrcError / DataIdError / DataLengthError / Invalid, with
@@ -132,9 +137,13 @@ consumes `verify/` models only.
   (`SPLIT_MAX_SECTIONS` / `output.max_report_sections`, default 1 000 per
   page; 0 = all on one page), extra pages are gzip+base64 embedded chunks
   decompressed on demand (`html_js.py`), and a shared message-level index
-  powers cross-page search. Data is never truncated; no sibling `_pN.html`
-  files are written. Aggregates always count frames/samples, never folded
-  verdicts.
+  powers cross-page search. Sections and base64 fragments stream to the file
+  incrementally instead of building the whole document in memory. Report copy
+  is localized (`report/i18n.py`: Chinese default, English via
+  `output.language` / `--report-language` / web `report_language`); the English
+  report is opt-in and the default Chinese literals stay exact. Data is never
+  truncated; no sibling `_pN.html` files are written. Aggregates always count
+  frames/samples, never folded verdicts.
 - **`cli/`** — `main.py` owns command wiring and argument parsing; `output.py`
   owns the table/JSON/HTML rendering (aggregated default, `--show-all` raw
   view, split-part notices); `infer.py` / `protect.py` own the no-DBC

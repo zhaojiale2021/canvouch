@@ -212,6 +212,18 @@
                   active-text="只写失败帧"
                 />
               </div>
+              <div class="option">
+                <span class="option-label">报告语言</span>
+                <el-radio-group
+                  v-model="reportLanguage"
+                  size="small"
+                  :disabled="running"
+                >
+                  <el-radio-button value="">配置默认</el-radio-button>
+                  <el-radio-button value="zh">中文</el-radio-button>
+                  <el-radio-button value="en">English</el-radio-button>
+                </el-radio-group>
+              </div>
             </div>
 
             <div class="run-bar">
@@ -349,6 +361,7 @@ const limitsError = ref('')
 const frameMode = ref('config')
 const customFrames = ref(null)
 const onlyFailures = ref(false)
+const reportLanguage = ref('')
 const resultPanel = ref(null)
 
 const {
@@ -450,6 +463,7 @@ function run() {
       file: selectedFile.value,
       maxFrames: maxFramesPayload(),
       onlyFailures: onlyFailures.value,
+      reportLanguage: reportLanguage.value,
       onProgress,
       signal,
     }),
@@ -478,6 +492,7 @@ function runSample(traceName) {
       traceName,
       maxFrames: maxFramesPayload(),
       onlyFailures: onlyFailures.value,
+      reportLanguage: reportLanguage.value,
       onProgress,
       signal,
     }),

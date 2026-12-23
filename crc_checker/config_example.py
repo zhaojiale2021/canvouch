@@ -75,8 +75,10 @@ def generate_example_config(output_path: str):
             "max_frames": 6000
         },
         "output": {
+            "_comment": "language: HTML report language, zh (default) or en.",
             "format": "html",
             "file": "report.html",
+            "language": "zh",
             "only_failures": False,
             "max_report_sections": None
         },

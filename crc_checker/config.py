@@ -34,6 +34,10 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from crc_checker.core.language import (
+    SUPPORTED_REPORT_LANGUAGES,
+    normalize_report_language,
+)
 from crc_checker.core.models import CRCParams, CRCRange, VALID_RANGE_MODES
 from crc_checker.file_types import TRACE_EXTENSIONS
 from crc_checker.crc.presets import get_preset
@@ -116,6 +120,7 @@ class RunConfig:
     dataid_mapping_file: str = ""               # Custom DataID mapping YAML
     output_format: str = "table"                # table | html | json
     output_file: str = ""                       # Output path
+    output_language: str = "zh"                 # HTML report language: zh | en
     only_failures: bool = False                 # Show failures only
     max_report_sections: int | None = None      # Sections per internal page (0 = all on one page)
     rc_max_valid: int | None = None             # Max valid RC value (None = auto from bit length)
@@ -524,7 +529,8 @@ _SECTION_KEYS = {
         "patterns_file", "checksum_pattern", "rc_pattern",
         "checksum_patterns", "rc_patterns",
     },
-    "output": {"format", "file", "only_failures", "max_report_sections"},
+    "output": {"format", "file", "language", "only_failures",
+               "max_report_sections"},
     "rc": {"max_valid", "max_gap", "max_delta", "resync_after_s",
            "cycle_gap_factor", "skip_when"},
 }
@@ -892,6 +898,14 @@ def load_config(config_path: str) -> RunConfig:
             raise ValueError("output.format must be 'table', 'html', or 'json'")
         cfg.output_file = out.get("file", "")
         _optional_type(cfg.output_file, str, "output.file")
+        raw_language = out.get("language", "zh")
+        _optional_type(raw_language, str, "output.language")
+        try:
+            cfg.output_language = normalize_report_language(raw_language)
+        except ValueError as exc:
+            raise ValueError(
+                f"output.language must be one of: "
+                f"{', '.join(SUPPORTED_REPORT_LANGUAGES)}") from exc
         cfg.only_failures = out.get("only_failures", False)
         _optional_type(cfg.only_failures, bool, "output.only_failures")
         raw_sections = out.get("max_report_sections")

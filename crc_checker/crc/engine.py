@@ -7,6 +7,15 @@ Supports CRC8/16/32 with both reflected (right-shifting) and non-reflected
 from crc_checker.core.models import CRCParams, CRCRange, CanFrame
 
 
+def reflect_bits(value: int, width: int) -> int:
+    """Reverse the low ``width`` bits of ``value``."""
+    result = 0
+    for bit in range(width):
+        if value & (1 << bit):
+            result |= 1 << (width - 1 - bit)
+    return result
+
+
 class CRCEngine:
     """Parameterized CRC calculator supporting CRC8/16/32 with lookup tables."""
 
@@ -15,13 +24,10 @@ class CRCEngine:
         self._mask = (1 << params.width) - 1
         self._table = self._build_table()
 
-    def _reflect_bits(self, value: int, bit_width: int) -> int:
-        """Reverse bits for given bit width."""
-        result = 0
-        for i in range(bit_width):
-            if value & (1 << i):
-                result |= 1 << (bit_width - 1 - i)
-        return result
+    @property
+    def lookup_table(self) -> list[int]:
+        """The 256-entry lookup table built from ``params``."""
+        return list(self._table)
 
     def _build_table(self) -> list[int]:
         """Build 256-entry lookup table.
@@ -37,7 +43,7 @@ class CRCEngine:
         if self.params.reflect_in:
             # Reflected (right-shifting) algorithm
             # Use reflected polynomial
-            reflected_poly = self._reflect_bits(poly, width)
+            reflected_poly = reflect_bits(poly, width)
             for i in range(256):
                 crc = i
                 for _ in range(8):
@@ -71,11 +77,11 @@ class CRCEngine:
             # reflect_out=False means the caller wants the non-reflected form,
             # so undo it (reflect_in and reflect_out are independent).
             if not self.params.reflect_out:
-                crc = self._reflect_bits(crc, width)
+                crc = reflect_bits(crc, width)
         else:
             crc = self._compute_non_reflected(data)
             if self.params.reflect_out:
-                crc = self._reflect_bits(crc, width)
+                crc = reflect_bits(crc, width)
         crc ^= self.params.final_xor
         return crc & mask
 
@@ -116,7 +122,7 @@ class CRCEngine:
         from its bit-reversed form. All shipped reflected presets use 0 or
         all-ones init (palindromic), which hid this for a long time.
         """
-        crc = self._reflect_bits(
+        crc = reflect_bits(
             self.params.initial_value, self.params.width) & self._mask
         for byte in data:
             idx = (crc ^ byte) & 0xFF

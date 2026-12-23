@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from crc_checker.config import DEFAULT_MAX_FRAMES, RunConfig, load_config
+from crc_checker.core.language import normalize_report_language
 from crc_checker.report.ci import failing_keys
 from crc_checker.report.html import write_html
 from crc_checker.report.serializer import coverage_to_dict
@@ -608,6 +609,7 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
     report_dir: Path | None = None,
     frame_progress_callback: Callable[[int, int | None], None] | None = None,
     cancellation_token: CancellationToken | None = None,
+    report_language: str | None = None,
 ) -> RunOutcome:
     """Verify one trace file against a project's config.
 
@@ -622,6 +624,8 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
         report_dir: Where to write ``<run_id>.html`` (skipped when ``None``).
         frame_progress_callback: Optional per-frame progress observer.
         cancellation_token: Optional cooperative cancellation signal.
+        report_language: Optional HTML report language override (zh | en);
+            defaults to the project config's ``output.language``.
 
     Raises:
         RunError: config or trace could not be used.
@@ -636,6 +640,8 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
     cfg.traces = [str(trace_path)]
     cfg.max_frames = resolve_max_frames(max_frames, cfg.max_frames)
     cfg.only_failures = only_failures
+    if report_language:
+        cfg.output_language = normalize_report_language(report_language)
 
     try:
         setup, reports = run_config(
@@ -671,7 +677,8 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
         try:
             run_dir.mkdir(parents=True, exist_ok=True)
             report_note = write_html(reports[0], str(html_path), only_failures,
-                                     max_sections=cfg.max_report_sections)
+                                     max_sections=cfg.max_report_sections,
+                                     language=cfg.output_language)
         except OSError:
             html_path = None
             # Every file of this run lives in its own subdirectory — drop the
