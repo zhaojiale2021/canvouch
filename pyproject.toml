@@ -44,7 +44,7 @@ dev = [
     "pytest-cov",
     "httpx>=0.27",
     "jsonschema>=4",
-    "pylint==4.2.0",
+    "pylint==4.2.1",
 ]
 
 [project.scripts]
