@@ -17,6 +17,7 @@ from cli.common import prepare_output_path, write_text_output
 from crc_checker.report.html import write_html
 from crc_checker.report.serializer import reports_to_dict
 from crc_checker.report.summary import summarize_by_frame, summarize_by_signal
+from crc_checker.report.gates import exit_failures
 from crc_checker.report.trends import check_sample_stats, format_rate
 
 
@@ -95,26 +96,11 @@ def _exit_after_reports(reports, fail_on_failure: bool,
                         gate_requested: bool = False,
                         coverage_failure: bool = False,
                         require_each_report: bool = False) -> None:
-    """Exit 1 when the run should fail a CI gate.
-
-    ``--fail-on-failure`` catches any failed check; ``--min-pass-rate``
-    applies to the aggregate across all reports. Gated runs with no checks or
-    a truncated trace fail closed unless explicitly allowed.
-    """
-    passed = sum(check_sample_stats(report)[0] for report in reports)
-    total = sum(check_sample_stats(report)[1] for report in reports)
-    failed = total - passed
-    gate_requested = (gate_requested or fail_on_failure
-                      or min_pass_rate is not None)
-    rate = (passed / total * 100.0) if total else 100.0
-    empty_failure = (gate_requested and not allow_empty
-                     and (total == 0 or (require_each_report and any(
-                         check_sample_stats(report)[1] == 0 for report in reports))))
-    truncated_failure = (gate_requested and not allow_truncated
-                         and any(report.frames_truncated for report in reports))
-    if any((empty_failure, truncated_failure, coverage_failure,
-            (fail_on_failure and failed),
-            (min_pass_rate is not None and rate < min_pass_rate))):
+    """Exit 1 when the run should fail a CI gate (see ``exit_failures``)."""
+    if exit_failures(reports, fail_on_failure, min_pass_rate, allow_empty,
+                     allow_truncated, gate_requested=gate_requested,
+                     coverage_failure=coverage_failure,
+                     require_each_report=require_each_report):
         raise click.exceptions.Exit(1)
 
 

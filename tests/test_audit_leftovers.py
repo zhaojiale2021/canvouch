@@ -10,7 +10,7 @@ from crc_checker.config import load_config
 from crc_checker.crc.engine import CRCEngine
 from crc_checker.crc.models import CRCParams, CRCRange
 from crc_checker.crc.presets import PRESETS
-from crc_checker.crc.profiles import _CRC_SIGNAL_NAME
+from crc_checker.dataid.rows import _CRC_SIGNAL_NAME
 from crc_checker.dataid.parser import (
     ColumnMapping, DataIDMap, _add_dataid_row, _auto_detect_columns,
     _parse_xls,

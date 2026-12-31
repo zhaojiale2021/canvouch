@@ -571,6 +571,26 @@ class TestApi:
         assert main.is_file()
         assert not (tmp_path / "runs" / f"{run_id}.html").exists()
 
+    def test_ci_artifacts_and_gate_in_result(self, client, tmp_path):
+        """JUnit/SARIF are downloadable and the shared CI gate verdict is reported."""
+        with open(EXAMPLE_TRACE, "rb") as handle:
+            response = client.post("/api/verify", data={
+                "project_id": EXAMPLE_PROJECT, "max_frames": "300",
+            }, files={"file": (EXAMPLE_TRACE.name, handle)})
+        body = wait_for_result(client, response)
+        run_id = body["run_id"]
+        assert isinstance(body["ci"]["passed"], bool)
+        assert isinstance(body["ci"]["reasons"], list)
+        junit = client.get(body["ci"]["junit_url"])
+        assert junit.status_code == 200
+        assert junit.text.lstrip().startswith("<testsuites>")
+        sarif = client.get(body["ci"]["sarif_url"])
+        assert sarif.status_code == 200
+        assert sarif.json()["version"] == "2.1.0"
+        assert client.get(f"/api/runs/{run_id}/ci/other").status_code == 404
+        assert client.get("/api/runs/does-not-exist/ci/junit").status_code == 404
+        assert (tmp_path / "runs" / run_id / "junit.xml").is_file()
+
     def test_report_multi_page_is_one_html(self, client, monkeypatch, tmp_path):
         """Large reports stay ONE HTML file with embedded internal pages."""
         monkeypatch.setattr(html_mod, "SPLIT_MAX_SECTIONS", 100)

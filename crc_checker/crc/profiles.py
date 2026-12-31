@@ -317,11 +317,6 @@ BUILTIN_PROFILES: dict[str, E2EProfile] = {
 
 # "Profile 1A", "Profile Variant 1A", "E2E Profile 5" → the digit is the profile number
 _PROFILE_NUMBER = re.compile(r'PROFILE[^0-9]{0,12}([0-9]+)', re.IGNORECASE)
-# CRC signal names as used in the DataID Remark column ("CCU_1_CRC2", "ADC_1_CRC").
-# The underscore before CRC is optional — a bare "CRC" / "CRC2" remark names the
-# signal just as well.
-_CRC_SIGNAL_NAME = re.compile(r'^[A-Za-z0-9_]*_?CRC[_]?[0-9]*$', re.IGNORECASE)
-
 # Range fields accepted in a profile override's nested "range" object
 _RANGE_FIELDS = {
     "mode": "range_mode",
@@ -398,11 +393,6 @@ def profile_key_from_width(width: int) -> str | None:
     2/4/6/7/8/11/22 share widths with them, so they always need an explicit hint.
     """
     return {8: "p01", 16: "p05"}.get(width)
-
-
-def is_crc_signal_name(name: str) -> bool:
-    """True when ``name`` looks like a CRC signal (used for DataID Remark names)."""
-    return bool(name) and bool(_CRC_SIGNAL_NAME.match(name.strip()))
 
 
 def load_profiles(overrides: dict | None = None) -> dict[str, E2EProfile]:  # pylint: disable=too-many-branches

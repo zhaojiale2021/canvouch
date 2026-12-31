@@ -19,7 +19,7 @@ from crc_checker.patterns import NamingPatterns
 logger = logging.getLogger("crc_checker")
 
 
-class DBCParser:
+class DBCParser:  # pylint: disable=too-few-public-methods
     """Parses DBC files and extracts protection signal information."""
 
     def __init__(self, patterns: dict[str, str] | None = None,
@@ -177,26 +177,6 @@ class DBCParser:
             for prot in prot_list:
                 prot.dbc_source = dbc_name
         return prot_map
-
-    def parse_multiple(self, paths: list[str]) -> DBCProtectionMap:
-        """Parse multiple DBC files/directories and merge into one protection map.
-
-        First-match-wins: the first DBC that defines a frame_id wins.
-        """
-        dbc_files = self._collect_dbc_files(paths)
-        if not dbc_files:
-            raise ValueError("No DBC files specified.")
-
-        combined = self.parse(dbc_files[0])
-        for dbc_file in dbc_files[1:]:
-            other = self.parse(dbc_file)
-            added = combined.merge(other)
-            if added >= 0:
-                logger.debug(
-                    "DBC merge: added %d protection group(s) from %s",
-                    added, dbc_file
-                )
-        return combined
 
 
 def parse_dbc(dbc_path: str, patterns: dict[str, str] | None = None,

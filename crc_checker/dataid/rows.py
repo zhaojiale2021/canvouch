@@ -193,6 +193,12 @@ def _parse_message_id(value, base: int = 16) -> int | None:  # pylint: disable=t
     return None
 
 
+# CRC signal names as used in the Remark column ("CCU_1_CRC2", "ADC_1_CRC").
+# The underscore before CRC is optional: a bare "CRC" / "CRC2" remark names the
+# signal just as well.
+_CRC_SIGNAL_NAME = re.compile(r'^[A-Za-z0-9_]*_?CRC[_]?[0-9]*$', re.IGNORECASE)
+
+
 def _entry_names(signal_name: str, remark: str) -> list[str]:
     """Names a DataID row is registered under.
 
@@ -205,7 +211,7 @@ def _entry_names(signal_name: str, remark: str) -> list[str]:
     names = [signal_name]
     remark = (remark or "").strip()
     if (remark and remark.lower() != (signal_name or "").lower()
-            and re.match(r'^[A-Za-z0-9_]*[_]CRC[_]?[0-9]*$', remark, re.IGNORECASE)):
+            and _CRC_SIGNAL_NAME.match(remark)):
         names.append(remark)
     return names
 
