@@ -11,6 +11,7 @@ from the HTML/JSON renderers about what failed.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -237,3 +238,26 @@ def compare_baseline(current: dict, baseline: dict) -> BaselineDiff:
     return BaselineDiff(new=current_keys - baseline_keys,
                         fixed=fixed, unchanged=current_keys & baseline_keys,
                         unobserved=candidates - fixed)
+
+
+CI_ARTIFACTS = {"junit": "junit.xml", "sarif": "results.sarif"}
+
+
+def write_ci_artifacts(reports, directory: Path) -> list[str]:
+    """Write JUnit/SARIF into ``directory``; returns the kinds written.
+
+    Best effort: a failed write only omits that artifact.
+    """
+    contents = {"junit": lambda: build_junit(reports),
+                "sarif": lambda: json.dumps(build_sarif(reports),
+                                            ensure_ascii=False, indent=2)}
+    written = []
+    for kind, name in CI_ARTIFACTS.items():
+        target = directory / name
+        try:
+            target.write_text(contents[kind](), encoding="utf-8")
+        except OSError:
+            target.unlink(missing_ok=True)
+            continue
+        written.append(kind)
+    return written

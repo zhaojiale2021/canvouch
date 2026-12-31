@@ -12,13 +12,5 @@ class CheckerError(Exception):
     """Base class for errors caused by user input or input data."""
 
 
-class ConfigError(CheckerError, ValueError):
-    """The JSON configuration could not be loaded or is invalid."""
-
-
 class PresetError(CheckerError, KeyError):
     """An unknown CRC/checksum preset name was requested."""
-
-
-class VerificationError(CheckerError):
-    """The verification run itself failed."""

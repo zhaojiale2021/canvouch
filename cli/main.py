@@ -213,6 +213,63 @@ def _echo_verbose_setup(setup, trace_paths: list[str], *, err: bool = False,
         out(f"  {path}")
 
 
+def _emit_and_gate(  # pylint: disable=too-many-arguments,too-many-locals
+        reports, setup, trace_paths: list[str], *, verbose: bool,
+        output_format: str, output_file: str | None, only_failures: bool,
+        max_report_sections: int | None, language: str, show_all: bool,
+        group_by: str, junit_xml: str | None, sarif_path: str | None,
+        baseline_path: str | None, fail_on_failure: bool,
+        min_pass_rate: float | None, allow_empty: bool, allow_truncated: bool,
+        min_coverage: float | None, min_protected_id_coverage: float | None,
+        min_signal_coverage: float | None) -> None:
+    """Render reports, write CI artifacts and apply exit-code gates.
+
+    Shared by ``canvouch verify`` and ``canvouch run`` so both commands
+    report and gate identically.
+    """
+    multiple_reports = len(reports) > 1
+    html_paths = ([_report_output_path(output_file, report, multiple_reports, index)
+                   or "crc_report.html"
+                   for index, report in enumerate(reports, start=1)]
+                  if output_format == "html" else [])
+    guard_baseline_outputs(baseline_path, [output_file, junit_xml, sarif_path],
+                           html_paths)
+    if verbose:
+        _echo_verbose_setup(setup, trace_paths, err=output_format == "json",
+                            include_protection_count=True)
+
+    if output_format == "json":
+        _print_json_reports(reports, output_file or None, only_failures)
+    else:
+        for index, report in enumerate(reports, start=1):
+            _output_report(report, output_format,
+                           _report_output_path(output_file, report,
+                                               multiple_reports, index=index),
+                           only_failures, max_report_sections,
+                           show_all=show_all, group_by=group_by,
+                           language=language)
+    # With JSON and no file, stdout is the JSON document: keep every CI
+    # message on stderr so ``json.loads(stdout)`` stays valid.
+    json_to_stdout = output_format == "json" and not output_file
+    write_ci_reports(reports, junit_xml, sarif_path, err=json_to_stdout)
+    if baseline_path:
+        fail_on_failure = baseline_diff(
+            reports, baseline_path, err=json_to_stdout).has_new
+    coverage_failure = coverage_gate(reports, min_coverage, err=json_to_stdout)
+    id_coverage_failure = protected_id_coverage_gate(
+        reports, min_protected_id_coverage, err=json_to_stdout)
+    signal_coverage_failure = signal_coverage_gate(
+        reports, setup.protection_map, min_signal_coverage, err=json_to_stdout)
+    _exit_after_reports(reports, fail_on_failure, min_pass_rate,
+                        allow_empty, allow_truncated,
+                        gate_requested=(bool(baseline_path) or min_coverage is not None
+                                        or min_protected_id_coverage is not None
+                                        or min_signal_coverage is not None),
+                        coverage_failure=(coverage_failure or id_coverage_failure
+                                          or signal_coverage_failure),
+                        require_each_report=bool(baseline_path))
+
+
 @click.group()
 @click.version_option(__version__, prog_name="canvouch")
 def cli():
@@ -490,49 +547,17 @@ def verify(dbc_paths, trace_files, algo, custom_crc,
     for path in (junit_xml, sarif_path):
         guard_output_path(path, list(trace_files) + list(dbc_paths)
                           + [json_file or output_file])
-    html_paths = ([_report_output_path(output_file, report, len(reports) > 1, index)
-                   or "crc_report.html"
-                   for index, report in enumerate(reports, start=1)]
-                  if output_fmt == "html" else [])
-    guard_baseline_outputs(baseline_path,
-                           [json_file or output_file, junit_xml, sarif_path],
-                           html_paths)
-    if verbose:
-        _echo_verbose_setup(setup, cfg.traces, err=output_fmt == "json",
-                            include_protection_count=True)
-
-    if output_fmt == "json":
-        _print_json_reports(reports, json_file or output_file, only_failures)
-    else:
-        multiple_reports = len(reports) > 1
-        for index, report in enumerate(reports, start=1):
-            _output_report(report, output_fmt,
-                           _report_output_path(output_file, report, multiple_reports,
-                                               index=index),
-                           only_failures,
-                           cfg.max_report_sections,
-                           show_all=show_all, group_by=group_by,
-                           language=cfg.output_language)
-    # With --output json and no file, stdout is the JSON document: keep every
-    # CI message on stderr so ``json.loads(stdout)`` stays valid.
-    json_to_stdout = output_fmt == "json" and not (json_file or output_file)
-    write_ci_reports(reports, junit_xml, sarif_path, err=json_to_stdout)
-    if baseline_path:
-        fail_on_failure = baseline_diff(
-            reports, baseline_path, err=json_to_stdout).has_new
-    coverage_failure = coverage_gate(reports, min_coverage, err=json_to_stdout)
-    id_coverage_failure = protected_id_coverage_gate(
-        reports, min_protected_id_coverage, err=json_to_stdout)
-    signal_coverage_failure = signal_coverage_gate(
-        reports, setup.protection_map, min_signal_coverage, err=json_to_stdout)
-    _exit_after_reports(reports, fail_on_failure, min_pass_rate,
-                        allow_empty, allow_truncated,
-                        gate_requested=(bool(baseline_path) or min_coverage is not None
-                                        or min_protected_id_coverage is not None
-                                        or min_signal_coverage is not None),
-                        coverage_failure=(coverage_failure or id_coverage_failure
-                                          or signal_coverage_failure),
-                        require_each_report=bool(baseline_path))
+    _emit_and_gate(
+        reports, setup, cfg.traces, verbose=verbose, output_format=output_fmt,
+        output_file=json_file or output_file, only_failures=only_failures,
+        max_report_sections=cfg.max_report_sections, language=cfg.output_language,
+        show_all=show_all, group_by=group_by, junit_xml=junit_xml,
+        sarif_path=sarif_path, baseline_path=baseline_path,
+        fail_on_failure=fail_on_failure, min_pass_rate=min_pass_rate,
+        allow_empty=allow_empty, allow_truncated=allow_truncated,
+        min_coverage=min_coverage,
+        min_protected_id_coverage=min_protected_id_coverage,
+        min_signal_coverage=min_signal_coverage)
 
 
 @cli.command("presets")
@@ -660,47 +685,18 @@ def run_cmd(config_path, verbose, show_all, group_by, fail_on_failure,
             raise
         raise click.UsageError(f"Verification failed: {exc}") from exc
 
-    html_paths = ([_report_output_path(cfg.output_file, report, len(reports) > 1, index)
-                   or "crc_report.html"
-                   for index, report in enumerate(reports, start=1)]
-                  if cfg.output_format == "html" else [])
-    guard_baseline_outputs(baseline_path,
-                           [cfg.output_file, junit_xml, sarif_path], html_paths)
-
-    if verbose:
-        _echo_verbose_setup(setup, trace_paths,
-                            err=cfg.output_format == "json")
-
-    if cfg.output_format == "json":
-        _print_json_reports(reports, cfg.output_file or None, cfg.only_failures)
-    else:
-        multiple_reports = len(reports) > 1
-        for index, report in enumerate(reports, start=1):
-            _output_report(report, cfg.output_format,
-                           _report_output_path(cfg.output_file, report, multiple_reports,
-                                               index=index),
-                           cfg.only_failures, cfg.max_report_sections,
-                           show_all=show_all, group_by=group_by,
-                           language=cfg.output_language)
-    # With output.format=json and no output.file, stdout is the JSON document.
-    json_to_stdout = cfg.output_format == "json" and not cfg.output_file
-    write_ci_reports(reports, junit_xml, sarif_path, err=json_to_stdout)
-    if baseline_path:
-        fail_on_failure = baseline_diff(
-            reports, baseline_path, err=json_to_stdout).has_new
-    coverage_failure = coverage_gate(reports, min_coverage, err=json_to_stdout)
-    id_coverage_failure = protected_id_coverage_gate(
-        reports, min_protected_id_coverage, err=json_to_stdout)
-    signal_coverage_failure = signal_coverage_gate(
-        reports, setup.protection_map, min_signal_coverage, err=json_to_stdout)
-    _exit_after_reports(reports, fail_on_failure, min_pass_rate,
-                        allow_empty, allow_truncated,
-                        gate_requested=(bool(baseline_path) or min_coverage is not None
-                                        or min_protected_id_coverage is not None
-                                        or min_signal_coverage is not None),
-                        coverage_failure=(coverage_failure or id_coverage_failure
-                                          or signal_coverage_failure),
-                        require_each_report=bool(baseline_path))
+    _emit_and_gate(
+        reports, setup, trace_paths, verbose=verbose,
+        output_format=cfg.output_format, output_file=cfg.output_file,
+        only_failures=cfg.only_failures,
+        max_report_sections=cfg.max_report_sections, language=cfg.output_language,
+        show_all=show_all, group_by=group_by, junit_xml=junit_xml,
+        sarif_path=sarif_path, baseline_path=baseline_path,
+        fail_on_failure=fail_on_failure, min_pass_rate=min_pass_rate,
+        allow_empty=allow_empty, allow_truncated=allow_truncated,
+        min_coverage=min_coverage,
+        min_protected_id_coverage=min_protected_id_coverage,
+        min_signal_coverage=min_signal_coverage)
 
 
 @cli.command("preprocess-dataid")

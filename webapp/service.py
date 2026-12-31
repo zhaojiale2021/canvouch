@@ -19,7 +19,8 @@ from typing import Callable
 
 from crc_checker.config import DEFAULT_MAX_FRAMES, RunConfig, load_config
 from crc_checker.core.language import normalize_report_language
-from crc_checker.report.ci import failing_keys
+from crc_checker.report.ci import CI_ARTIFACTS, failing_keys, write_ci_artifacts
+from crc_checker.report.gates import exit_failures
 from crc_checker.report.html import write_html
 from crc_checker.report.serializer import coverage_to_dict
 from crc_checker.report.trends import (count_rc_episodes, crc_sample_stats,
@@ -582,6 +583,15 @@ def resolve_max_frames(requested: int | None, config_value: int | None) -> int |
 
 
 # pylint: disable=too-many-arguments,too-many-positional-arguments
+def _write_ci_artifacts(reports, html_path: Path | None,
+                        run_id: str) -> dict[str, str]:
+    """Write JUnit/SARIF beside the HTML report; returns kind -> download URL."""
+    if html_path is None or not reports:
+        return {}
+    return {f"{kind}_url": f"/api/runs/{run_id}/ci/{kind}"
+            for kind in write_ci_artifacts(reports, html_path.parent)}
+
+
 def make_run_payload(setup: dict, project: dict, reports: list[dict],
                      elapsed_ms: int, report_note: str = "") -> dict:
     """Build the JSON payload returned by ``POST /api/verify``.
@@ -687,6 +697,8 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
             shutil.rmtree(run_dir, ignore_errors=True)
             report_note = "HTML 报告写入失败（磁盘空间或输出目录权限不足），结果仍然可用。"
 
+    artifact_urls = _write_ci_artifacts(reports, html_path, run_id)
+
     payload = make_run_payload(
         setup={
             "dbc_names": setup.dbc_names,
@@ -706,6 +718,10 @@ def run_project(  # pylint: disable=too-many-locals,too-many-arguments,too-many-
         elapsed_ms=int((time.monotonic() - started) * 1000),
         report_note=report_note,
     )
+    # Same gate as ``canvouch run --fail-on-failure``, via the shared module.
+    gate_reasons = exit_failures(reports, True, None)
+    payload["ci"] = {"passed": not gate_reasons, "reasons": gate_reasons,
+                     **artifact_urls}
     if html_path is not None:
         payload["report_parts"] = 1
         payload["report_page_urls"] = [f"/api/runs/{run_id}/report.html"]
@@ -892,17 +908,27 @@ class RunStore:
 
     def acquire_report(self, run_id: str, filename: str) -> ReportLease | None:
         """Lease a report file atomically; ``None`` if absent."""
+        return self._acquire(run_id, lambda path: (
+            path if filename in ("report", path.stem) else None))
+
+    def acquire_artifact(self, run_id: str, kind: str) -> ReportLease | None:
+        """Lease a JUnit/SARIF artifact of a run; ``None`` if absent."""
+        name = CI_ARTIFACTS.get(kind)
+        if name is None:
+            return None
+        return self._acquire(run_id, lambda path: path.parent / name)
+
+    def _acquire(self, run_id: str, pick) -> ReportLease | None:
+        """Lease ``pick(html_path)`` while protecting the run from eviction."""
         with self._lock:
             outcome = self._runs.get(run_id)
             if outcome is None or not outcome.html_path:
                 return None
 
-            path = outcome.html_path
-            # Accept only the report URL; never another file in the directory.
-            if filename not in ("report", path.stem):
-                return None
-
-            if not path.is_file():
+            # ``pick`` only ever returns the report or a whitelisted artifact;
+            # never another file in the directory.
+            path = pick(outcome.html_path)
+            if path is None or not path.is_file():
                 return None
             outcome.last_access = time.time()
             outcome_key = id(outcome)

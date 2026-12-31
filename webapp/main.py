@@ -532,6 +532,22 @@ def create_app(store: RunStore | None = None) -> FastAPI:  # pylint: disable=too
             lease.release()
             raise
 
+    @api.get("/api/runs/{run_id}/ci/{kind}")
+    def run_ci_artifact(run_id: str, kind: str) -> FileResponse:
+        """Download a run's JUnit XML (``junit``) or SARIF (``sarif``) results."""
+        lease = run_store.acquire_artifact(run_id, kind)
+        if lease is None:
+            raise HTTPException(404, "报告不存在或已过期,请重新校验")
+        media_type = "application/xml" if kind == "junit" else "application/sarif+json"
+        try:
+            return FileResponse(
+                str(lease.path), media_type=media_type,
+                filename=f"{run_id}-{lease.path.name}",
+                background=BackgroundTask(lease.release))
+        except Exception:
+            lease.release()
+            raise
+
     if FRONTEND_DIST.is_dir():
         # Mounted last so every /api route above wins.
         api.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="web")

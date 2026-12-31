@@ -290,3 +290,15 @@ def test_baseline_alone_fails_closed_for_empty_and_truncated(tmp_path):
     args = ["run", "-c", str(config), "--baseline", str(baseline)]
     assert CliRunner().invoke(cli, args).exit_code == 1
     assert CliRunner().invoke(cli, [*args, "--allow-truncated"]).exit_code == 0
+
+
+def test_shared_exit_gate_reports_reasons_for_failing_and_clean_runs():
+    """The pure gate used by the CLI and web lists why a run fails."""
+    from crc_checker.report.gates import exit_failures  # pylint: disable=import-outside-toplevel
+
+    assert not exit_failures(_good_reports(), True, None)
+    reasons = exit_failures(_bad_reports(), True, 100.0)
+    assert any("failed" in reason for reason in reasons)
+    assert any("pass rate" in reason for reason in reasons)
+    assert exit_failures([], True, None) == ["no checks were performed"]
+    assert not exit_failures([], False, None)

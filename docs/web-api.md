@@ -191,6 +191,22 @@ HTML 报告始终是**一个自包含文件**（不截断数据）：大报告�
 拆分文件，也不生成 zip 包。
 任务状态登记仅保存在当前进程且有界；部署必须使用单 worker，以便状态查询、取消和报告下载命中同一进程。
 
+### CI 产物与门禁
+
+与 CLI 的 `--junit-xml` / `--sarif` / `--fail-on-failure` 共用同一套实现
+（`crc_checker/report/ci.py`、`crc_checker/report/gates.py`）。成功结果的 `result.ci`：
+
+```json
+{"passed": true, "reasons": [],
+ "junit_url": "/api/runs/DnM0oBFVUVEl/ci/junit",
+ "sarif_url": "/api/runs/DnM0oBFVUVEl/ci/sarif"}
+```
+
+`passed` 等价于 `canvouch run --fail-on-failure` 退出码为 0；否则 `reasons` 给出英文原因
+（有失败检查、未执行任何检查、trace 因帧上限被截断）。`GET /api/runs/{run_id}/ci/junit`
+返回 JUnit XML，`GET /api/runs/{run_id}/ci/sarif` 返回 SARIF 2.1.0；与 HTML 报告同目录保存、
+同样随 LRU 淘汰，未知运行或类型返回 `404`。两个 URL 仅在文件写入成功时出现。
+
 
 `check_total` / `check_pass` / `check_fail` 与 `fail_count` / `pass_count` 都是逐帧
 采样口径（与 CLI/HTML 报告一致）；`total_verdicts` 与折叠后的 `failures` 列表是

@@ -132,7 +132,8 @@ consumes `verify/` models only.
   signal/frame aggregation. `serializer.py` emits the JSON/web result, including
   per-channel coverage (frames, protected/matched IDs, unverified IDs and
   warnings); the same coverage table is rendered in HTML and the web result.
-  `ci.py` builds JUnit XML / SARIF and the baseline diff. Reports are ALWAYS one
+  `ci.py` builds JUnit XML / SARIF and the baseline diff; `gates.py` holds the
+  pure coverage / exit-code gates shared by the CLI and the web `result.ci`. Reports are ALWAYS one
   self-contained HTML file: frame sections are paginated internally
   (`SPLIT_MAX_SECTIONS` / `output.max_report_sections`, default 1 000 per
   page; 0 = all on one page), extra pages are gzip+base64 embedded chunks
