@@ -465,17 +465,23 @@ try {{
 <div class="summary-cards">
   <div class="card"><div class="label">{text["card_frames"]}</div>
     <div class="value">{report.total_frames}</div></div>
-  <div class="card{' fail' if stats['check_fail'] else ' pass'}"><div class="label">{text["card_checks_passed"]}</div>
+  <div class="card{' fail' if stats['check_fail'] else ' pass'}">\
+<div class="label">{text["card_checks_passed"]}</div>
     <div class="value">{stats['check_pass']}/{stats['check_total']}</div></div>
-  <div class="card{' fail' if stats['check_fail'] else ' pass'}"><div class="label">{text["card_pass_rate"]}</div>
+  <div class="card{' fail' if stats['check_fail'] else ' pass'}">\
+<div class="label">{text["card_pass_rate"]}</div>
     <div class="value">{stats['check_rate']}</div></div>
-  <div class="card{' fail' if stats['crc_fail'] else ' pass'}"><div class="label">{text["card_crc_passed"]}</div>
+  <div class="card{' fail' if stats['crc_fail'] else ' pass'}">\
+<div class="label">{text["card_crc_passed"]}</div>
     <div class="value">{stats['crc_pass']}/{stats['crc_total']}</div></div>
-  <div class="card{' fail' if stats['crc_fail'] else ' pass'}"><div class="label">{text["card_crc_rate"]}</div>
+  <div class="card{' fail' if stats['crc_fail'] else ' pass'}">\
+<div class="label">{text["card_crc_rate"]}</div>
     <div class="value">{stats['crc_rate']}</div></div>
-  <div class="card{' fail' if stats['rc_fail'] else ' pass'}"><div class="label">{text["card_rc_passed"]}</div>
+  <div class="card{' fail' if stats['rc_fail'] else ' pass'}">\
+<div class="label">{text["card_rc_passed"]}</div>
     <div class="value">{stats['rc_pass']}/{stats['rc_total']}</div></div>
-  <div class="card{' fail' if stats['rc_fail'] else ' pass'}"><div class="label">{text["card_rc_rate"]}</div>
+  <div class="card{' fail' if stats['rc_fail'] else ' pass'}">\
+<div class="label">{text["card_rc_rate"]}</div>
     <div class="value">{stats['rc_rate']}</div></div>
 </div>
 {coverage_html}
@@ -484,8 +490,10 @@ try {{
 {nav}
 
 <div class="filter-bar" role="group" aria-label="{text["filter_bar_aria"]}">
-  <button class="active" data-filter="all" aria-pressed="true" onclick="showAll()">{text["filter_all"]}</button>
-  <button data-filter="errors" aria-pressed="false" onclick="showErrors()">{text["filter_failures"]}</button>
+  <button class="active" data-filter="all" aria-pressed="true" \
+onclick="showAll()">{text["filter_all"]}</button>
+  <button data-filter="errors" aria-pressed="false" \
+onclick="showErrors()">{text["filter_failures"]}</button>
   {ch_buttons}
   <span class="sep">|</span>
   <label class="sr-only" for="searchInput">{text["search_label"]}</label>
@@ -500,13 +508,22 @@ try {{
 
 <div class="hex-legend" aria-label="{text["legend_aria"]}">
   <span class="hex-legend-title">{text["legend_title"]}</span>
-  <span class="hex-byte crc-pass" title="{text["legend_crc_pass_title"]}">{text["legend_example"]}</span> {text["legend_crc_pass_label"]}
-  <span class="hex-byte crc-fail" title="{text["legend_crc_fail_title"]}">{text["legend_example"]}</span> {text["legend_crc_fail_label"]}
-  <span class="hex-byte rc-pass" title="{text["legend_rc_pass_title"]}">{text["legend_example"]}</span> {text["legend_rc_pass_label"]}
-  <span class="hex-byte rc-fail" title="{text["legend_rc_fail_title"]}">{text["legend_example"]}</span> {text["legend_rc_fail_label"]}
+  <span class="hex-byte crc-pass" \
+title="{text["legend_crc_pass_title"]}">{text["legend_example"]}</span> \
+{text["legend_crc_pass_label"]}
+  <span class="hex-byte crc-fail" \
+title="{text["legend_crc_fail_title"]}">{text["legend_example"]}</span> \
+{text["legend_crc_fail_label"]}
+  <span class="hex-byte rc-pass" \
+title="{text["legend_rc_pass_title"]}">{text["legend_example"]}</span> \
+{text["legend_rc_pass_label"]}
+  <span class="hex-byte rc-fail" \
+title="{text["legend_rc_fail_title"]}">{text["legend_example"]}</span> \
+{text["legend_rc_fail_label"]}
 </div>
 
-<div id="frameLoading" class="frame-loading"{loading_style}>{text["loading_page"].format(page=1)}</div>
+<div id="frameLoading" class="frame-loading"\
+{loading_style}>{text["loading_page"].format(page=1)}</div>
 <div id="framesStart"></div>
 <div id="frameContainer">"""
     return html
